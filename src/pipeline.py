@@ -298,7 +298,19 @@ def main():
     if os.getenv("SKIP_UPLOAD", "false").lower() == "true":
         print("Upload skipped by configuration; rendered file is available as an Actions artifact.")
     elif secrets_ready:
-        upload_video()
+        # Never publish a graphics-only placeholder as a real gameplay-moment Short.
+        preflight = json.loads((OUT / "preflight.json").read_text(encoding="utf-8"))
+        if (
+            preflight.get("footage_status") != "AUTHORIZED_CLIPS_READY"
+            or int(preflight.get("authorized_clip_count", 0)) < 1
+        ):
+            print(
+                "UPLOAD BLOCKED: no permission-checked gameplay clip is available. "
+                "The render is retained as an artifact for testing, but it will not be "
+                "published as a creator/gameplay moment."
+            )
+        else:
+            upload_video()
     else:
         print("YouTube OAuth secrets are not configured yet. Render succeeded; upload skipped.")
     print("Render complete:", OUT / "pixelvice_short.mp4")
