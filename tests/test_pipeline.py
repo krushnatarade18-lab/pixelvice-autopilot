@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.pipeline import build_script, choose_topic, get_licensed_gameplay_clips
-from src.shorts_edit import _make_original_audio_bed, _make_visual
+from src.shorts_edit import _make_original_audio_bed, _make_visual, uses_gameplay
 
 
 class PipelineTests(unittest.TestCase):
@@ -41,6 +41,13 @@ class PipelineTests(unittest.TestCase):
             from PIL import Image
             with Image.open(image) as frame:
                 self.assertEqual(frame.size, (1080, 1920))
+
+    def test_gameplay_covers_twenty_of_twenty_four_beats_when_available(self):
+        used = [i for i in range(1, 25) if uses_gameplay(i, 24, True)]
+        self.assertEqual(len(used), 20)
+        self.assertFalse(uses_gameplay(1, 24, True))
+        self.assertFalse(uses_gameplay(24, 24, True))
+        self.assertFalse(uses_gameplay(5, 24, False))
 
     def test_only_permission_confirmed_manifest_clips_are_used(self):
         with tempfile.TemporaryDirectory() as td:
