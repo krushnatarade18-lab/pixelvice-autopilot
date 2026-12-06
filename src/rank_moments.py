@@ -81,18 +81,15 @@ def rank_candidates(candidates, now=None):
 
 
 def build_review_queue(ranked, limit=25):
+    """Keep discovery visible for review, but never treat a public video as cleared footage."""
     queue = []
-    # Only creators whose permission was reported are eligible for the review queue.
-    # Keyword-discovered or unrelated channels remain outside the production queue.
-    eligible = [row for row in ranked if row.get("creator_permission_reported") is True]
-    for rank, row in enumerate(eligible, 1):
-        if len(queue) >= limit:
-            break
+    for rank, row in enumerate(ranked[:limit], 1):
+        permission_reported = row.get("creator_permission_reported") is True
         queue.append({
             "rank": rank,
             "video_id": row.get("video_id", ""),
             "title": row.get("title", ""),
-            "creator_name": row.get("configured_creator", ""),
+            "creator_name": row.get("configured_creator", row.get("channel_title", "")),
             "source_url": row.get("url", ""),
             "audience_response_score": row.get("audience_response_score", 0),
             "view_count": row.get("view_count", 0),
@@ -100,7 +97,8 @@ def build_review_queue(ranked, limit=25):
             "comment_count": row.get("comment_count", 0),
             "views_per_hour": row.get("views_per_hour", 0),
             "engagement_rate": row.get("engagement_rate", 0),
-            "permission_status": row.get("review_status", ""),
+            "permission_status": row.get("review_status", "HOLD_PERMISSION_NOT_RECORDED"),
+            "creator_permission_reported": permission_reported,
             "agreement_reference": "",
             "permission_scope_checked": False,
             "clip_start_seconds": None,
@@ -109,7 +107,8 @@ def build_review_queue(ranked, limit=25):
             "what_happened": "",
             "why_viewers_liked_it": "",
             "editor_approved": False,
-            "hold_reason": "Find the exact standout timestamp, verify context, and check the agreement covers this source and intended edits."
+            "production_eligible": False,
+            "hold_reason": "Discovery only: confirm the rightsholder's written permission and exact monetized YouTube edit scope, then verify the moment and timecodes. Public availability or attribution is not permission."
         })
     return queue
 
