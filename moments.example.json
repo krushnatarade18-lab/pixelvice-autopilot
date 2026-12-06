@@ -11,6 +11,10 @@
     "source_url": "https://example.com/source-vod",
     "clip_file": "assets/stream_moments/your-approved-clip.mp4",
     "permission_confirmed": false,
-    "editor_reviewed": false
+    "editor_reviewed": false,
+    "permission_record_id": "PRIVATE-AGREEMENT-REF-001",
+    "permission_scope_checked": false,
+    "attribution_text": "Creator-approved attribution wording",
+    "review_notes": ""
   }
 ]
