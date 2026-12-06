@@ -47,15 +47,15 @@ def _make_visual(path, headline, caption, index, total, footage=False):
     d = ImageDraw.Draw(img)
 
     if not footage:
+        # Draw the vertical gradient with Pillow primitives; avoid millions of Python pixel writes.
         base = Image.new("RGB", (W, H))
-        px = base.load()
+        gd_base = ImageDraw.Draw(base)
         top, bottom = (5, 10, 32), (34, 8, 58)
         for y in range(H):
             t = y / max(1, H - 1)
             pulse = int(8 * (1 + math.sin(t * 9 + index)))
-            color = tuple(min(255, int(top[c] * (1-t) + bottom[c] * t + (pulse if c == 2 else pulse // 4))) for c in range(3))
-            for x in range(W):
-                px[x, y] = color
+            color = tuple(min(255, int(top[ch] * (1-t) + bottom[ch] * t + (pulse if ch == 2 else pulse // 4))) for ch in range(3))
+            gd_base.line((0, y, W, y), fill=color)
         glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         gd = ImageDraw.Draw(glow)
         gd.ellipse((-330, 170 + index * 9, 650, 1180), fill=(*accent, 62))
