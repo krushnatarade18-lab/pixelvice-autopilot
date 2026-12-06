@@ -32,7 +32,7 @@ def authorized_entries():
     for item in data.get("clips", []):
         if item.get("permission_confirmed") is not True or item.get("permission_scope_checked") is not True:
             continue
-        if not item.get("source") or not item.get("license"):
+        if not item.get("source") or not item.get("license") or not item.get("agreement_reference"):
             continue
         if not required.issubset(set(item.get("permitted_uses", []))) or "YouTube" not in item.get("platforms", []):
             continue
