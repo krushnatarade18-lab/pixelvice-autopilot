@@ -10,6 +10,11 @@ from textwrap import wrap
 import edge_tts
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
+try:
+    from .shorts_edit import render_heavy_short
+except ImportError:
+    from shorts_edit import render_heavy_short
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "output"
 W, H = 1080, 1920
@@ -144,76 +149,28 @@ def get_licensed_gameplay_clips():
 
 def render(topic, script, audio_path):
     OUT.mkdir(exist_ok=True)
-    beats = [
-        ("STOP SCROLLING", "This GTA detail deserves a closer look."),
-        ("THE BIG QUESTION", topic["title"]),
-        ("LOOK AT THE WORLD", "A believable world is built from tiny moments."),
-        ("NOT JUST A BIG MAP", "Scale means little without meaningful details."),
-        ("EVERY STREET COUNTS", "Locations should feel distinct and memorable."),
-        ("THE LITTLE THINGS", "Ambient life can make exploration feel real."),
-        ("PLAYER CHOICE", "Freedom makes every player's story different."),
-        ("SURPRISE THE PLAYER", "Unexpected discoveries keep curiosity alive."),
-        ("KEEP IT REAL", "Separate official facts from fan theories."),
-        ("THE REAL STANDARD", "World-building should feel intentional."),
-        ("YOUR TAKE?", "What would make this world feel alive?"),
-        ("FOLLOW PIXELVICE", "More original gaming breakdowns. No filler."),
-    ]
     with tempfile.TemporaryDirectory() as td:
-        paths = []
-        for i, (head, sub) in enumerate(beats, 1):
-            p = Path(td) / f"scene_{i:02d}.png"
-            make_scene(p, head, sub, i, len(beats))
-            paths.append(p)
-
-        gameplay = get_licensed_gameplay_clips()
-        inputs = []
-        for p in paths:
-            inputs += ["-loop", "1", "-framerate", "1", "-t", "1", "-i", str(p)]
-        for clip in gameplay:
-            inputs += ["-stream_loop", "-1", "-i", str(clip)]
-
-        filters = []
-        labels = []
-        frames = int(SCENE_SECONDS * FPS)
-        clip_cursor = 0
-        for i in range(len(paths)):
-            use_gameplay = bool(gameplay) and i % 2 == 1
-            if use_gameplay:
-                input_index = len(paths) + (clip_cursor % len(gameplay))
-                clip_cursor += 1
-                filters.append(
-                    f"[{input_index}:v]scale=1080:1920:force_original_aspect_ratio=increase,"
-                    f"crop=1080:1920,fps={FPS},trim=duration={SCENE_SECONDS},"
-                    f"setpts=PTS-STARTPTS,eq=contrast=1.13:saturation=1.38:gamma=0.98,"
-                    f"unsharp=5:5:0.65:3:3:0.25,vignette=PI/5,format=yuv420p[v{i}]"
-                )
-            else:
-                # Fast alternating push-ins on original title cards.
-                z = "1.0+0.00075*on" if i % 2 == 0 else "1.0+0.00105*on"
-                filters.append(
-                    f"[{i}:v]scale=1188:2112,zoompan=z='{z}':"
-                    f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps={FPS},"
-                    "setsar=1,eq=contrast=1.13:saturation=1.38:gamma=0.98,"
-                    "unsharp=5:5:0.65:3:3:0.25,vignette=PI/5,format=yuv420p"
-                    f"[v{i}]"
-                )
-            labels.append(f"[v{i}]")
-        filters.append("".join(labels) + f"concat=n={len(paths)}:v=1:a=0[vout]")
-        audio_index = len(paths) + len(gameplay)
-        cmd = ["ffmpeg", "-y", *inputs, "-i", str(audio_path),
-               "-filter_complex", ";".join(filters),
-               "-map", "[vout]", "-map", f"{audio_index}:a",
-               "-af", "highpass=f=80,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,alimiter=limit=0.92",
-               "-t", "42", "-c:v", "libx264", "-preset", "veryfast",
-               "-crf", "20", "-c:a", "aac", "-b:a", "192k",
-               "-shortest", "-movflags", "+faststart", str(OUT / "pixelvice_short.mp4")]
-        run(cmd)
+        duration = render_heavy_short(
+            topic=topic,
+            audio_path=audio_path,
+            gameplay_clips=get_licensed_gameplay_clips(),
+            output_path=OUT / "pixelvice_short.mp4",
+            temp_root=td,
+        )
     (OUT / "script.txt").write_text(script, encoding="utf-8")
     (OUT / "metadata.json").write_text(json.dumps({
-        "title": topic["title"] + " | GTA Discussion #Shorts",
-        "description": "Fast, original gaming commentary. Fan discussion is clearly labelled; check official Rockstar sources for confirmed game information. Visuals are original motion graphics, not GTA gameplay footage.\n\n#GTA6 #Gaming #Shorts",
+        "title": topic["title"] + " | GTA 6 Breakdown #Shorts",
+        "description": (
+            "Daily original GTA gaming commentary. Fast-paced editorial cuts, captions and original sound design. "
+            "Any gameplay footage used is listed in the project's permission-checked gameplay manifest. "
+            "Fan discussion is labelled; confirmed information should be checked against official Rockstar sources.\n\n"
+            "#GTA6 #Gaming #Shorts"
+        ),
         "tags": ["GTA6", "GTA", "Gaming", "RockstarGames", "Shorts"],
-        "privacy": PUBLISH_MODE
+        "privacy": PUBLISH_MODE,
+        "target_duration_seconds": 60,
+        "rendered_duration_seconds": round(duration, 2),
+        "edit_style": "high-energy documentary pacing; frequent cuts; kinetic captions; zooms; original SFX"
     }, indent=2), encoding="utf-8")
 
 
