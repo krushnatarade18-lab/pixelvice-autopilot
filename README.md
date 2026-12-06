@@ -40,11 +40,13 @@ This is an editorial starter list, not a claim that these are the definitive glo
 - The workflow saves `discovered_streams.json`, `ranked_candidates.json`, and `moments_review_queue.json` as artifacts. The review queue includes discovered public candidates even when reuse permission is unknown, but every such item is marked HOLD and `production_eligible: false`; this makes research visible without treating public footage as reusable. Candidates are ranked using view velocity (40%), engagement rate (30%), comments per 1,000 views (20%), and freshness (10%). This is a video-level screening score, not proof of an exact standout timestamp.
 - You must review candidate videos and confirm clip reuse rights before supplying footage to the editor. A human editor must identify exact in/out timecodes, verify the signed agreement covers the source and intended use, and approve the moment. No timestamp or clip is auto-approved.
 
-## Automatic audio-energy moment suggestions (new)
-- The discovery workflow now also runs `src/analyze_authorized_clips.py` against local media that already passes the manifest permission checks.
-- It scans only the manifest-approved time range and ranks short windows by audio energy, then saves `output/audio_moment_candidates.json` as part of the workflow artifact.
-- These are candidate timestamps for listening/review, not automatic humour detection: loud audio can be cheering, noise, or something unrelated. Nothing is labelled funny or approved without editorial review.
-- The creator watchlist now defaults every third-party creator's reuse permission to `unknown`; being watched or discovered never implies permission.
+## AI-assisted highlight detection (new)
+- `src/analyze_authorized_clips.py` runs only on local media that passes the written-permission manifest checks.
+- The detector uses the CPU-friendly `faster-whisper tiny.en` speech model, time-aligned transcript segments, reaction-language cues, and short-window audio energy to rank candidate moments.
+- The highest-scoring candidate is selected by `src/prepare_auto_moment.py`; its transcript excerpt, reaction cues, and score are passed into the narration and editing metadata.
+- The detector is an AI triage assistant, not a reliable visual humour-understanding model. It can miss visual jokes, sarcasm, language nuance, and context. It never marks a clip funny or editor-approved automatically.
+- Every selected candidate remains subject to a human context check before publishing. Public channel discovery and a creator watchlist do not grant permission to reuse footage.
+- The creator watchlist defaults every third-party creator's reuse permission to `unknown`; being watched or discovered never implies permission.
 
 ## Add an editor-reviewed moment
 1. Add a short vertical or landscape source clip to `assets/stream_moments/`.
@@ -100,5 +102,5 @@ Never put credentials in code or chat.
 ```
 - It captures up to 90 seconds from at most five feeds per run, every 15 minutes, then scans approved capture files for high-energy 2-second windows. Captured media and candidate timestamps are stored as a one-day Actions artifact.
 - This uses direct feeds supplied by the rightsholder. A YouTube watch URL, Twitch channel URL, or public stream page is not a direct ingest feed; the creator must supply an authorized feed/recording endpoint. The workflow does not scrape platform pages or bypass download controls.
-- Audio peaks identify candidate moments, not humour or context. The daily workflow downloads the latest scan artifact, selects its strongest permissioned audio-peak window, prepares a context-first script, renders a 45–60 second vertical Short with rapid cuts/zoom/captions/original SFX, and runs the existing media/permission preflight. It does not claim the candidate is funny.
+- The AI detector ranks authorized candidate moments using speech transcription, reaction-language cues, and audio energy. The daily workflow downloads the latest scan artifact, selects the highest AI-scored window, prepares transcript-aware narration, renders a 45–60 second vertical Short with rapid cuts/zoom/captions/original SFX, and runs the media/permission preflight. It does not claim the candidate is funny.
 - If YouTube OAuth secrets are configured, the daily workflow uploads the rendered Short as **private** by default. Public publishing requires setting `PUBLISH_MODE=public`; review output and platform compliance first.
