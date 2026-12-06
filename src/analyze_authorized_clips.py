@@ -121,6 +121,11 @@ def main():
         "candidates": candidates
     }, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Wrote {len(candidates)} review candidates to {OUT}")
+    if not candidates:
+        raise RuntimeError(
+            "No audio-energy candidates were found in authorized captures. "
+            "The scan will not be marked successful or used by the daily editor."
+        )
 
 
 if __name__ == "__main__":
