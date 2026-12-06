@@ -1,0 +1,78 @@
+"""Prepare one neutral, high-energy candidate for the daily Shorts editor.
+
+This ranks by audio energy only. It never claims a candidate is funny and never
+marks an unverified source as authorized; the scanner's permission-checked
+manifest remains the sole footage authorization source.
+"""
+import json
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CANDIDATES = ROOT / "output" / "audio_moment_candidates.json"
+MANIFEST = ROOT / "assets" / "stream_moments" / "manifest.json"
+TOPIC = ROOT / "moments.json"
+
+
+def _duration(path):
+    result = subprocess.run([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", str(path)
+    ], check=True, capture_output=True, text=True)
+    return float(result.stdout.strip())
+
+
+def prepare():
+    if not CANDIDATES.exists() or not MANIFEST.exists():
+        print("No live scan files are available.")
+        return False
+    payload = json.loads(CANDIDATES.read_text(encoding="utf-8"))
+    candidates = payload.get("candidates", [])
+    if not candidates:
+        print("No high-energy candidate windows were detected.")
+        return False
+    candidate = max(candidates, key=lambda row: float(row.get("audio_energy_dbfs", -120)))
+    rel = Path(candidate.get("source_file", ""))
+    if rel.is_absolute() or ".." in rel.parts:
+        raise RuntimeError("Candidate source path is invalid.")
+    source_path = (ROOT / rel).resolve()
+    if not source_path.is_relative_to(ROOT) or not source_path.is_file():
+        raise RuntimeError("Candidate source media is missing.")
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    matching = next((c for c in manifest.get("clips", []) if c.get("file") == str(rel)), None)
+    if not matching or matching.get("permission_confirmed") is not True or matching.get("permission_scope_checked") is not True:
+        raise RuntimeError("Candidate does not have a permission-checked manifest entry.")
+    total = _duration(source_path)
+    peak_start = float(candidate["start_seconds"])
+    peak_end = float(candidate["end_seconds"])
+    start = max(0.0, peak_start - 12.0)
+    end = min(total, peak_end + 12.0)
+    if end - start < 8.0:
+        start = max(0.0, end - 8.0)
+    selected = dict(matching)
+    selected["clip_start_seconds"] = round(start, 2)
+    selected["clip_end_seconds"] = round(end, 2)
+    manifest["clips"] = [selected]
+    MANIFEST.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    creator = candidate.get("creator_name") or matching.get("creator_name") or "the streamer"
+    TOPIC.write_text(json.dumps([{
+        "game": "Live gaming",
+        "category": "high_energy_live_moment",
+        "moment_type": "auto_detected_candidate",
+        "creator_name": creator,
+        "title": f"A standout live moment from {creator}",
+        "setup": f"{creator} is live, and this section captures a moment worth a closer look.",
+        "what_happened": "The audio rises sharply during this section of the stream.",
+        "why_it_landed": "The energy peak makes this a candidate highlight; the surrounding context matters more than volume alone.",
+        "auto_detected_candidate": True,
+        "candidate_audio_energy_dbfs": candidate.get("audio_energy_dbfs"),
+        "source_url": "",
+        "editor_approved": False
+    }], indent=2), encoding="utf-8")
+    print(f"Prepared a {end-start:.1f}s candidate window from {creator}; audio peak {candidate.get('audio_energy_dbfs')} dBFS.")
+    return True
+
+
+if __name__ == "__main__":
+    if not prepare():
+        raise SystemExit(2)
