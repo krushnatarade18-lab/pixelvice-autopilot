@@ -35,7 +35,7 @@ This is an editorial starter list, not a claim that these are the definitive glo
 
 ## Livestream discovery (new)
 - `src/discover_streams.py` searches public YouTube live streams for the configured keywords and any enabled creator channels.
-- Add channel IDs to `creators.json` to monitor specific creators. The starter file includes game/moment search terms but no selected creators.
+- The configured starter watchlist contains ten international gaming creators; handles are resolved to channel IDs automatically. Edit `creators.json` to enable or disable creators and adjust game/moment search terms.
 - Add the GitHub Actions secret `YOUTUBE_DATA_API_KEY`, then run **Actions → Discover Stream Moments → Run workflow**. It runs once daily (13:00 UTC) once configured.
 - The workflow saves `discovered_streams.json`, `ranked_candidates.json`, and `moments_review_queue.json` as artifacts. Candidates are ranked using view velocity (40%), engagement rate (30%), comments per 1,000 views (20%), and freshness (10%). This is a video-level screening score, not proof of an exact standout timestamp.
 - You must review candidate videos and confirm clip reuse rights before supplying footage to the editor. A human editor must identify exact in/out timecodes, verify the signed agreement covers the source and intended use, and approve the moment. No timestamp or clip is auto-approved.
@@ -53,7 +53,7 @@ A clip is eligible only when `permission_confirmed` and `permission_scope_checke
 `moments.json` is an editor-curated queue, not an automatic scraper of other people's streams. It can include GTA 6 and any other game or livestream category, with funny, impressive, surprising, tense, or serious moments. Set `game`, `creator_name`, and `moment_type` for each entry. The source URL is for attribution/context and does not itself prove reuse rights.
 
 ## Schedule and YouTube
-- Daily schedule: 13:30 UTC (19:00 India Standard Time).
+- Daily discovery schedule: 13:00 UTC (18:30 India Standard Time).
 - Manual run: Actions → Pixelvice Daily Short → Run workflow.
 - Upload uses the official YouTube Data API when OAuth secrets are configured.
 - Upload defaults to **private**. Change repository variable `PUBLISH_MODE` to `public` only after reviewing the generated video.
