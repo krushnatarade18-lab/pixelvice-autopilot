@@ -40,6 +40,20 @@ def choose_topic():
 
 def build_script(topic):
     # A reviewed moment gets an original explanation, not a repost pretending to be original.
+    if topic.get("auto_detected_candidate"):
+        creator = topic.get("creator_name", "the streamer").strip()
+        peak = topic.get("candidate_audio_energy_dbfs")
+        peak_note = f"The captured audio reaches {peak} dBFS here. " if peak is not None else ""
+        return (
+            f"Here's a live-stream moment from {creator}. "
+            f"{peak_note}"
+            "A sudden rise in audio can point us toward an interesting moment, "
+            "but volume alone cannot tell the whole story. "
+            "Watch the setup, the timing, and what happens immediately afterward. "
+            "This is an automatically selected highlight candidate, not a claim that the moment is funny. "
+            "The context is what makes a clip worth sharing. "
+            "What do you think happened here? Follow Pixelvice for more live gaming moments."
+        )
     if topic.get("moment_type"):
         title = topic["title"].strip()
         setup = topic.get("setup", "").strip()
