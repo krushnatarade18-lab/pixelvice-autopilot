@@ -75,12 +75,21 @@ class PipelineTests(unittest.TestCase):
                     "file": "assets/stream_moments/approved.mp4",
                     "source": "creator source",
                     "license": "written permission",
-                    "permission_confirmed": True
-                }]
+                    "permission_confirmed": True,
+                    "permission_scope_checked": True,
+                    "permitted_uses": ["editing", "commentary", "monetized_youtube"],
+                    "platforms": ["YouTube"],
+                    "clip_start_seconds": 12.5,
+                    "clip_end_seconds": 28.0,
+                    "creator_name": "Creator",
+                    "agreement_reference": "PRIVATE-REF"
+                }]}
             }), encoding="utf-8")
             with patch("src.pipeline.ROOT", root):
                 clips = get_licensed_gameplay_clips()
-            self.assertEqual([p.name for p in clips], ["approved.mp4"])
+            self.assertEqual([p["path"].name for p in clips], ["approved.mp4"])
+            self.assertEqual(clips[0]["start_seconds"], 12.5)
+            self.assertEqual(clips[0]["end_seconds"], 28.0)
 
     def test_only_permission_confirmed_manifest_clips_are_used(self):
         with tempfile.TemporaryDirectory() as td:
@@ -92,15 +101,21 @@ class PipelineTests(unittest.TestCase):
             manifest = {
                 "clips": [
                     {"file": "assets/gameplay/approved.mp4", "source": "permission URL",
-                     "license": "written permission", "permission_confirmed": True},
+                     "license": "written permission", "permission_confirmed": True,
+                     "permission_scope_checked": True,
+                     "permitted_uses": ["editing", "commentary", "monetized_youtube"],
+                     "platforms": ["YouTube"], "clip_start_seconds": 0, "clip_end_seconds": 10},
                     {"file": "assets/gameplay/unapproved.mp4", "source": "public video",
-                     "license": "unknown", "permission_confirmed": False},
+                     "license": "unknown", "permission_confirmed": False,
+                     "permission_scope_checked": True,
+                     "permitted_uses": ["editing", "commentary", "monetized_youtube"],
+                     "platforms": ["YouTube"], "clip_start_seconds": 0, "clip_end_seconds": 10},
                 ]
             }
             (gameplay / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             with patch("src.pipeline.ROOT", root):
                 clips = get_licensed_gameplay_clips()
-            self.assertEqual([p.name for p in clips], ["approved.mp4"])
+            self.assertEqual([p["path"].name for p in clips], ["approved.mp4"])
 
     def test_stream_moment_supports_any_game_and_creator(self):
         topic = {
