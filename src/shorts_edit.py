@@ -72,7 +72,7 @@ def _make_visual(path, headline, caption, index, total, footage=False):
         img = Image.alpha_composite(base.convert("RGBA"), glow)
         d = ImageDraw.Draw(img)
         d.rounded_rectangle((46, 112, 1034, 1808), radius=52, outline=(*accent, 220), width=5)
-        d.text((86, 190), "PIXELVICE  /  GTA DAILY", font=_font(31), fill=(220, 245, 255, 255))
+        d.text((86, 190), "PIXELVICE  /  GAMING MOMENTS", font=_font(31), fill=(220, 245, 255, 255))
         d.text((86, 265), f"EDIT {index:02d} / {total:02d}", font=_font(26), fill=(*accent, 255))
         title_font, body_font = _font(82), _font(42)
         y = 600
@@ -85,7 +85,7 @@ def _make_visual(path, headline, caption, index, total, footage=False):
             y += 61
         d.rounded_rectangle((88, 1600, 992, 1620), radius=10, fill=(50, 58, 86, 255))
         d.rounded_rectangle((88, 1600, 88 + int(904 * index / total), 1620), radius=10, fill=(*accent, 255))
-        d.text((88, 1680), "PIXELVICE  •  ORIGINAL GTA COMMENTARY", font=_font(25), fill=(218, 230, 245, 255))
+        d.text((88, 1680), "PIXELVICE  •  ORIGINAL GAMING COMMENTARY", font=_font(25), fill=(218, 230, 245, 255))
     else:
         # Transparent editorial HUD over permission-approved gameplay.
         d.rounded_rectangle((42, 110, 1038, 275), radius=34, fill=(5, 8, 20, 190), outline=(*accent, 230), width=4)
@@ -135,14 +135,16 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     # With approved footage available, 20 of 24 beats use real gameplay.
     title = topic["title"].strip()
     angle = topic.get("angle", topic.get("setup", "A live gaming moment with an unexpected turn.")).strip()
-    if topic.get("moment_type"):
+    game = topic.get("game", "Gaming").strip()
+    moment_type = topic.get("moment_type", "gaming_moment").replace("_", " ").upper()
+    if topic.get("moment_type") or topic.get("creator_name"):
         streamer = topic.get("creator_name", "THE STREAMER").strip().upper()
         setup = topic.get("setup", "Here's the context behind the live moment.").strip()
         happened = topic.get("what_happened", "Something unexpected happened live.").strip()
         why = topic.get("why_it_landed", "The reaction made the moment memorable.").strip()
         beats = [
             ("YOU HAVE TO SEE THIS", title),
-            ("LIVE ON STREAM", f"A moment from {streamer}."),
+            ("LIVE ON STREAM", f"{game} moment from {streamer}."),
             ("QUICK CONTEXT", setup),
             ("THEN THIS HAPPENED", happened),
             ("THE REACTION", "Nobody seemed ready for that."),
@@ -158,12 +160,12 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             ("NOT JUST A CLIP", "The story around the moment makes it better."),
             ("WATCH THE REACTION", "The best part is how naturally it happened."),
             ("A MOMENT TO REMEMBER", title),
-            ("THE BIG TAKEAWAY", why),
+            ("THE BIG TAKEAWAY", f"{moment_type.title()}: {why}"),
             ("WHAT WOULD YOU DO?", "Would you laugh, panic, or stay serious?"),
             ("YOUR TURN", "Tell us your reaction in the comments."),
             ("PIXELVICE BREAKDOWN", "International gaming moments, explained."),
-            ("MORE MOMENTS", "Funny, surprising, and unforgettable live moments."),
-            ("FOLLOW PIXELVICE", "Fresh gaming stories and sharp edits."),
+            ("MORE MOMENTS", f"Funny, surprising, skilled, and serious moments from {game} and beyond."),
+            ("FOLLOW PIXELVICE", "Fresh international gaming stories and sharp edits."),
             ("SEE YOU NEXT TIME", "More moments. More context. No filler."),
         ]
     else:
