@@ -135,32 +135,64 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     # With approved footage available, 20 of 24 beats use real gameplay.
     title = topic["title"].strip()
     angle = topic["angle"].strip()
-    beats = [
-        ("WAIT—WHAT?", title),
-        ("LOOK AT THIS", "One detail can change the whole conversation."),
-        ("HERE'S THE SETUP", angle),
-        ("ZOOM IN", "The small choices are what players remember."),
-        ("THE BIG QUESTION", "Does a huge map automatically make a better game?"),
-        ("NOT EVEN CLOSE", "Scale matters only when the world feels alive."),
-        ("WATCH THE DETAILS", "Lighting, sound, movement, and atmosphere all matter."),
-        ("THINK ABOUT IT", "A believable world makes exploration feel rewarding."),
-        ("THE REAL TEST", "Do the streets feel different from one another?"),
-        ("MORE THAN GRAPHICS", "Good design gives every location a purpose."),
-        ("PLAYER FREEDOM", "Choices make each player's experience personal."),
-        ("UNEXPECTED MOMENTS", "Surprises keep people exploring."),
-        ("KEEP THIS CLEAR", "Fan theories are not confirmed features."),
-        ("CHECK THE SOURCE", "Use official announcements for confirmed information."),
-        ("WHAT MATTERS MOST?", "Immersion comes from many details working together."),
-        ("THE LITTLE THINGS", "Ambient life can make a world feel convincing."),
-        ("NO EMPTY HYPE", "Judge the game by what is actually shown."),
-        ("THE TAKEAWAY", "World-building is more than map size."),
-        ("YOUR TURN", "Which detail matters most to you?"),
-        ("DROP YOUR TAKE", "Share your opinion in the comments."),
-        ("FOLLOW PIXELVICE", "Daily original GTA discussions."),
-        ("MORE TOMORROW", "Fresh gaming breakdowns, without filler."),
-        ("PIXELVICE", "Fast edits. Clear commentary. Daily GTA."),
-        ("SEE YOU NEXT TIME", "Follow for the next breakdown."),
-    ]
+    if topic.get("moment_type"):
+        streamer = topic.get("creator_name", "THE STREAMER").strip().upper()
+        setup = topic.get("setup", "Here's the context behind the live moment.").strip()
+        happened = topic.get("what_happened", "Something unexpected happened live.").strip()
+        why = topic.get("why_it_landed", "The reaction made the moment memorable.").strip()
+        beats = [
+            ("YOU HAVE TO SEE THIS", title),
+            ("LIVE ON STREAM", f"A moment from {streamer}."),
+            ("QUICK CONTEXT", setup),
+            ("THEN THIS HAPPENED", happened),
+            ("THE REACTION", "Nobody seemed ready for that."),
+            ("PAUSE—LOOK AGAIN", "The timing is what makes this work."),
+            ("DID YOU CATCH THAT?", happened),
+            ("HERE'S THE FUNNY PART", why),
+            ("THE CHAT LOST IT", "A live audience makes the reaction even bigger."),
+            ("THAT WAS UNEXPECTED", "The moment took a turn nobody planned."),
+            ("WHY IT WORKS", why),
+            ("THE PERFECT TIMING", "One split-second decision changed the scene."),
+            ("STREAMER MOMENT", f"{streamer} did not see that coming."),
+            ("THE CONTEXT MATTERS", setup),
+            ("NOT JUST A CLIP", "The story around the moment makes it better."),
+            ("WATCH THE REACTION", "The best part is how naturally it happened."),
+            ("A MOMENT TO REMEMBER", title),
+            ("THE BIG TAKEAWAY", why),
+            ("WHAT WOULD YOU DO?", "Would you laugh, panic, or stay serious?"),
+            ("YOUR TURN", "Tell us your reaction in the comments."),
+            ("PIXELVICE BREAKDOWN", "International gaming moments, explained."),
+            ("MORE MOMENTS", "Funny, surprising, and unforgettable live moments."),
+            ("FOLLOW PIXELVICE", "Fresh gaming stories and sharp edits."),
+            ("SEE YOU NEXT TIME", "More moments. More context. No filler."),
+        ]
+    else:
+        beats = [
+            ("WAIT—WHAT?", title),
+            ("LOOK AT THIS", "One detail can change the whole conversation."),
+            ("HERE'S THE SETUP", angle),
+            ("ZOOM IN", "The small choices are what players remember."),
+            ("THE BIG QUESTION", "Does a huge map automatically make a better game?"),
+            ("NOT EVEN CLOSE", "Scale matters only when the world feels alive."),
+            ("WATCH THE DETAILS", "Lighting, sound, movement, and atmosphere all matter."),
+            ("THINK ABOUT IT", "A believable world makes exploration feel rewarding."),
+            ("THE REAL TEST", "Do the streets feel different from one another?"),
+            ("MORE THAN GRAPHICS", "Good design gives every location a purpose."),
+            ("PLAYER FREEDOM", "Choices make each player's experience personal."),
+            ("UNEXPECTED MOMENTS", "Surprises keep people exploring."),
+            ("KEEP THIS CLEAR", "Fan theories are not confirmed features."),
+            ("CHECK THE SOURCE", "Use official announcements for confirmed information."),
+            ("WHAT MATTERS MOST?", "Immersion comes from many details working together."),
+            ("THE LITTLE THINGS", "Ambient life can make a world feel convincing."),
+            ("NO EMPTY HYPE", "Judge the game by what is actually shown."),
+            ("THE TAKEAWAY", "World-building is more than map size."),
+            ("YOUR TURN", "Which detail matters most to you?"),
+            ("DROP YOUR TAKE", "Share your opinion in the comments."),
+            ("FOLLOW PIXELVICE", "Daily original GTA discussions."),
+            ("MORE TOMORROW", "Fresh gaming breakdowns, without filler."),
+            ("PIXELVICE", "Fast edits. Clear commentary. Daily GTA."),
+            ("SEE YOU NEXT TIME", "Follow for the next breakdown."),
+        ]
 
     duration_probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
