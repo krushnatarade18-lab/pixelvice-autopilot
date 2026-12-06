@@ -82,7 +82,10 @@ def rank_candidates(candidates, now=None):
 
 def build_review_queue(ranked, limit=25):
     queue = []
-    for rank, row in enumerate(ranked, 1):
+    # Only creators whose permission was reported are eligible for the review queue.
+    # Keyword-discovered or unrelated channels remain outside the production queue.
+    eligible = [row for row in ranked if row.get("creator_permission_reported") is True]
+    for rank, row in enumerate(eligible, 1):
         if len(queue) >= limit:
             break
         queue.append({
@@ -128,6 +131,7 @@ def main():
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "selection_rule": "Top audience-response candidates are queued for human timestamp/context review. No clip is auto-approved.",
         "queue_count": len(queue),
+        "permission_gate": "Only creator-configured candidates with owner-reported signed permission are included. Specific source and edit scope still require human verification.",
         "moments": queue
     }, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Ranked {len(ranked)} videos; created {len(queue)} human-review slots.")
