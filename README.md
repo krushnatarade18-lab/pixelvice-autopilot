@@ -18,6 +18,13 @@ A public livestream or VOD is not automatically free to download, edit, or monet
 
 Do not bypass platform download restrictions, DRM, or creator settings. Do not assume that credit alone grants permission. Keep proof of permission outside the repository and record the permission basis in the manifest.
 
+## Livestream discovery (new)
+- `src/discover_streams.py` searches public YouTube live streams for the configured keywords and any enabled creator channels.
+- Add channel IDs to `creators.json` to monitor specific creators. The starter file includes game/moment search terms but no selected creators.
+- Add the GitHub Actions secret `YOUTUBE_DATA_API_KEY`, then run **Actions → Discover Stream Moments → Run workflow**. It also runs every six hours once configured.
+- The workflow saves `discovered_streams.json` as an artifact containing public titles, channel names, timestamps and links. This is a discovery shortlist, not a video download or a verified funny-moment detector.
+- You must review candidate videos and confirm clip reuse rights before supplying footage to the editor. The next stage is permission-aware clip ingest and timestamp-based moment review.
+
 ## Add an editor-reviewed moment
 1. Add a short vertical or landscape source clip to `assets/stream_moments/`.
 2. Add its path and rights details to `assets/stream_moments/manifest.json`, using `manifest.example.json`.
@@ -44,7 +51,8 @@ Repository secrets:
 Never put credentials in code or chat.
 
 ## Current limitations
-- The project does not automatically monitor Twitch/YouTube livestreams or identify viral moments yet. The current queue is manually curated; automated discovery is a separate next development stage.
+- YouTube public livestream discovery is implemented as a metadata-only workflow. It needs a YouTube Data API key and configured creator IDs/keywords. It does not download videos or automatically decide which moment is funny/viral.
+- Twitch discovery, VOD moment ranking, timestamp extraction, and permission-aware clip ingest are not implemented yet.
 - It does not have blanket rights to any streamer footage. An authorized clip and an editor-reviewed moment entry are required.
 - GitHub Actions is scheduled cloud automation, not a 24/7 server. Runs can be delayed or limited.
 - No view count or viral result is guaranteed.
