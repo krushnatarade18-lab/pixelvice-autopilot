@@ -49,26 +49,40 @@ def discover():
 
     max_results = min(25, max(1, int(config.get("max_results_per_search", 10))))
     for creator in config.get("channels", []):
-        if not creator.get("enabled") or not creator.get("channel_id", "").startswith("UC"):
+        if not creator.get("enabled"):
             continue
+        channel_id = creator.get("channel_id", "")
+        handle = creator.get("handle", "").strip()
+        if not channel_id.startswith("UC") and handle:
+            lookup = youtube.channels().list(part="snippet", forHandle=handle).execute()
+            matches = lookup.get("items", [])
+            channel_id = matches[0]["id"] if matches else ""
+        if not channel_id.startswith("UC"):
+            print(f"Skipping unresolved YouTube creator: {creator.get('name', handle)}")
+            continue
+
         common = {
             "part": "snippet",
-            "channelId": creator["channel_id"],
+            "channelId": channel_id,
             "type": "video",
-            "maxResults": max_results,
-            "order": "date"
+            "maxResults": max_results
         }
-        live = youtube.search().list(**common, eventType="live").execute()
+        live = youtube.search().list(**common, eventType="live", order="date").execute()
         add_results(live, creator.get("name", ""), creator.get("reuse_permission", "unknown"))
-        recent = youtube.search().list(**common).execute()
+        recent = youtube.search().list(**common, order="date").execute()
         add_results(recent, creator.get("name", ""), creator.get("reuse_permission", "unknown"))
 
     for term in config.get("search_terms", []):
-        response = youtube.search().list(
+        live = youtube.search().list(
             part="snippet", q=term, type="video", eventType="live",
             maxResults=max_results, order="viewCount"
         ).execute()
-        add_results(response, "keyword discovery", "unknown")
+        add_results(live, "keyword discovery", "unknown")
+        recent = youtube.search().list(
+            part="snippet", q=term, type="video",
+            maxResults=max_results, order="viewCount"
+        ).execute()
+        add_results(recent, "keyword discovery", "unknown")
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     payload = {
