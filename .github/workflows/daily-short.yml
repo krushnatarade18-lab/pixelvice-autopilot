@@ -1,8 +1,6 @@
 name: Pixelvice Daily Short
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: "30 13 * * *"
