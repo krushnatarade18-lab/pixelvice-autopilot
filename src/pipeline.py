@@ -43,16 +43,20 @@ def build_script(topic):
     if topic.get("auto_detected_candidate"):
         creator = topic.get("creator_name", "the streamer").strip()
         peak = topic.get("candidate_audio_energy_dbfs")
+        score = topic.get("ai_highlight_score")
+        cues = ", ".join(topic.get("reaction_cues", []))
+        transcript = " ".join(str(topic.get("transcript_excerpt", "")).split())[:180]
         peak_note = f"The captured audio reaches {peak} dBFS here. " if peak is not None else ""
+        score_note = f"The AI review score is {score} out of 100. " if score is not None else ""
+        cue_note = f"The speech detector picked up reaction cues like {cues}. " if cues else ""
+        transcript_note = f"One short transcript excerpt: {transcript}. " if transcript else ""
         return (
-            f"Here's a live-stream moment from {creator}. "
-            f"{peak_note}"
-            "A sudden rise in audio can point us toward an interesting moment, "
-            "but volume alone cannot tell the whole story. "
-            "Watch the setup, the timing, and what happens immediately afterward. "
-            "This is an automatically selected highlight candidate, not a claim that the moment is funny. "
-            "The context is what makes a clip worth sharing. "
-            "What do you think happened here? Follow Pixelvice for more live gaming moments."
+            f"Here's an AI-selected live-stream highlight candidate from {creator}. "
+            f"{score_note}{peak_note}{cue_note}{transcript_note}"
+            "The system combines speech transcription and audio patterns to find moments worth checking. "
+            "That is a clue, not proof that something is funny. "
+            "Watch the gameplay, the setup, and the reaction before deciding what makes this moment stand out. "
+            "What did you notice? Follow Pixelvice for more gaming moments with context."
         )
     if topic.get("moment_type"):
         title = topic["title"].strip()
@@ -251,6 +255,11 @@ def render(topic, script, audio_path):
         "authorized_clip_count": len(gameplay_clips),
         "permission_scope_checked": True,
         "source_timecodes_required": True,
+        "ai_detector": "faster-whisper tiny.en + reaction-language/audio-energy scoring",
+        "ai_highlight_score": topic.get("ai_highlight_score"),
+        "reaction_cues": topic.get("reaction_cues", []),
+        "funny_moment_confirmed": False,
+        "human_context_review_required": bool(topic.get("auto_detected_candidate")),
         "expected_footage_beats": 20 if gameplay_clips else 0,
         "expected_footage_coverage_percent": 83.3 if gameplay_clips else 0
     }, indent=2), encoding="utf-8")
@@ -272,7 +281,12 @@ def render(topic, script, audio_path):
         "authorized_clip_count": len(gameplay_clips),
         "permission_scope_checked": True,
         "expected_footage_coverage_percent": 83.3 if gameplay_clips else 0,
-        "edit_style": "high-energy documentary pacing; frequent cuts; kinetic captions; zooms; original SFX"
+        "edit_style": "high-energy documentary pacing; frequent cuts; kinetic captions; zooms; original SFX",
+        "ai_detector": "faster-whisper tiny.en + reaction-language/audio-energy scoring",
+        "ai_highlight_score": topic.get("ai_highlight_score"),
+        "reaction_cues": topic.get("reaction_cues", []),
+        "funny_moment_confirmed": False,
+        "human_context_review_required": bool(topic.get("auto_detected_candidate"))
     }, indent=2), encoding="utf-8")
 
 
