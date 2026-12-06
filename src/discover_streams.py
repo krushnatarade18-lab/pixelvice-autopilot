@@ -84,11 +84,38 @@ def discover():
         ).execute()
         add_results(recent, "keyword discovery", "unknown")
 
+    # Fetch public audience-response statistics in batches (the API accepts up to 50 IDs).
+    stats_by_id = {}
+    video_ids = [item["video_id"] for item in candidates]
+    for offset in range(0, len(video_ids), 50):
+        batch = video_ids[offset:offset + 50]
+        if not batch:
+            continue
+        response = youtube.videos().list(
+            part="snippet,statistics,contentDetails",
+            id=",".join(batch)
+        ).execute()
+        for video in response.get("items", []):
+            stats_by_id[video["id"]] = video
+
+    for candidate in candidates:
+        video = stats_by_id.get(candidate["video_id"], {})
+        stats = video.get("statistics", {})
+        details = video.get("contentDetails", {})
+        candidate["view_count"] = int(stats.get("viewCount", 0) or 0)
+        candidate["like_count"] = int(stats.get("likeCount", 0) or 0)
+        candidate["comment_count"] = int(stats.get("commentCount", 0) or 0)
+        candidate["duration"] = details.get("duration", "")
+        candidate["creator_permission_reported"] = (
+            candidate.get("reuse_permission") == "approved_by_owner"
+        )
+        candidate["clip_scope_review_required"] = True
+
     OUT.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source": "YouTube Data API",
-        "note": "Metadata and links only. No video files were downloaded. Human review and reuse permission are required.",
+        "note": "Metadata and public audience statistics only. No video files were downloaded. Popularity is a screening signal, not proof that a specific timestamp is a standout moment. Human clip review and agreement-scope confirmation are required.",
         "candidate_count": len(candidates),
         "candidates": candidates
     }
