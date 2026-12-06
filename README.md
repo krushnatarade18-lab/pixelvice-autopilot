@@ -18,6 +18,21 @@ A public livestream or VOD is not automatically free to download, edit, or monet
 
 Do not bypass platform download restrictions, DRM, or creator settings. Do not assume that credit alone grants permission. Keep proof of permission outside the repository and record the permission basis in the manifest.
 
+## Selected international creator watchlist
+The starter watchlist is a curated mix of high-reach and gaming-focused livestream creators, excluding India-based creators:
+- IShowSpeed
+- TheBurntPeanut
+- Jynxzi
+- Typical Gamer
+- Kai Cenat
+- Ninja
+- Shroud
+- CaseOh
+- SypherPK
+- Gaules
+
+This is an editorial starter list, not a claim that these are the definitive global top ten by one ranking. It can be refined using current watch-time, platform activity, game relevance, and language. The discovery workflow resolves each YouTube handle to a channel ID, then checks public live streams and recent uploads. A creator being on this list does not mean their footage is approved for reuse.
+
 ## Livestream discovery (new)
 - `src/discover_streams.py` searches public YouTube live streams for the configured keywords and any enabled creator channels.
 - Add channel IDs to `creators.json` to monitor specific creators. The starter file includes game/moment search terms but no selected creators.
@@ -51,7 +66,7 @@ Repository secrets:
 Never put credentials in code or chat.
 
 ## Current limitations
-- YouTube public livestream discovery is implemented as a metadata-only workflow. It needs a YouTube Data API key and configured creator IDs/keywords. It does not download videos or automatically decide which moment is funny/viral.
+- YouTube public livestream discovery is implemented as a metadata-only workflow. It needs a YouTube Data API key (`YOUTUBE_DATA_API_KEY`) and the configured creator watchlist/keywords. It does not download videos or automatically decide which moment is funny/viral.
 - Twitch discovery, VOD moment ranking, timestamp extraction, and permission-aware clip ingest are not implemented yet.
 - It does not have blanket rights to any streamer footage. An authorized clip and an editor-reviewed moment entry are required.
 - GitHub Actions is scheduled cloud automation, not a 24/7 server. Runs can be delayed or limited.
