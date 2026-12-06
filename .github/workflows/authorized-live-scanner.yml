@@ -1,0 +1,45 @@
+name: Pixelvice Authorized Live Scanner
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pixelvice-authorized-live-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan-live-feeds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AUTHORIZED_STREAM_SOURCES_JSON: ${{ secrets.AUTHORIZED_STREAM_SOURCES_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Capture creator-authorized live feeds
+        run: python src/capture_authorized_streams.py
+      - name: Detect high-energy candidate moments
+        run: python src/analyze_authorized_clips.py
+      - name: Save captured clips and moment candidates
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixelvice-live-scan-${{ github.run_id }}
+          path: |
+            assets/stream_moments/captured/
+            assets/stream_moments/manifest.json
+            output/audio_moment_candidates.json
+          if-no-files-found: ignore
+          retention-days: 1
