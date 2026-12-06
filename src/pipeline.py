@@ -176,7 +176,7 @@ def get_licensed_gameplay_clips():
             continue
         if item.get("permission_scope_checked") is not True:
             continue
-        if not item.get("license") or not item.get("source"):
+        if not item.get("license") or not item.get("source") or not item.get("agreement_reference"):
             continue
         if not required_uses.issubset(set(item.get("permitted_uses", []))):
             continue
@@ -212,6 +212,11 @@ def get_licensed_gameplay_clips():
 def render(topic, script, audio_path):
     OUT.mkdir(exist_ok=True)
     gameplay_clips = get_licensed_gameplay_clips()
+    attribution_lines = []
+    for clip in gameplay_clips:
+        if clip.get("attribution_required"):
+            attribution_lines.append(clip.get("attribution_text") or f"Footage: {clip.get('creator_name') or 'authorized creator'}")
+    attribution_note = ("\n\nCreator attribution:\n" + "\n".join(dict.fromkeys(attribution_lines))) if attribution_lines else ""
     with tempfile.TemporaryDirectory() as td:
         duration = render_heavy_short(
             topic=topic,
@@ -256,8 +261,8 @@ def render(topic, script, audio_path):
             f"Original commentary and analysis about {topic.get('game', 'gaming')} and international livestream culture. "
             "Edited with fast cuts, captions, reframing and original sound design. "
             "Any creator footage used is listed in the permission-checked media manifest. "
-            "A public stream link is not proof of reuse permission.\n\n"
-            "#Gaming #StreamerMoments #Shorts"
+            "A public stream link is not proof of reuse permission."
+            f"{attribution_note}\n\n#Gaming #StreamerMoments #Shorts"
         ),
         "tags": ["Gaming", "StreamerMoments", topic.get("game", "Gaming"), "LiveStream", "Shorts"],
         "privacy": PUBLISH_MODE,
