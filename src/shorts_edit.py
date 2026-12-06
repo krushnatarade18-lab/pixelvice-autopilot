@@ -11,6 +11,11 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 W, H, FPS = 1080, 1920, 25
 
 
+def uses_gameplay(index, total, has_gameplay):
+    """Keep only the opening/setup and closing beats as designed graphic cards."""
+    return bool(has_gameplay) and index not in {1, 3, total - 2, total}
+
+
 def _run(cmd):
     subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -47,15 +52,15 @@ def _make_visual(path, headline, caption, index, total, footage=False):
     d = ImageDraw.Draw(img)
 
     if not footage:
-        # Draw the vertical gradient with Pillow primitives; avoid millions of Python pixel writes.
         base = Image.new("RGB", (W, H))
-        gd_base = ImageDraw.Draw(base)
+        px = base.load()
         top, bottom = (5, 10, 32), (34, 8, 58)
         for y in range(H):
             t = y / max(1, H - 1)
             pulse = int(8 * (1 + math.sin(t * 9 + index)))
-            color = tuple(min(255, int(top[ch] * (1-t) + bottom[ch] * t + (pulse if ch == 2 else pulse // 4))) for ch in range(3))
-            gd_base.line((0, y, W, y), fill=color)
+            color = tuple(min(255, int(top[c] * (1-t) + bottom[c] * t + (pulse if c == 2 else pulse // 4))) for c in range(3))
+            for x in range(W):
+                px[x, y] = color
         glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         gd = ImageDraw.Draw(glow)
         gd.ellipse((-330, 170 + index * 9, 650, 1180), fill=(*accent, 62))
@@ -66,50 +71,6 @@ def _make_visual(path, headline, caption, index, total, footage=False):
         glow = glow.filter(ImageFilter.GaussianBlur(100))
         img = Image.alpha_composite(base.convert("RGBA"), glow)
         d = ImageDraw.Draw(img)
-        # Rotating original visual motifs: city skyline, map grid, radar and HUD.
-        motif = index % 4
-        if motif == 0:
-            # Stylised city skyline with illuminated windows.
-            x = -20
-            rng = random.Random(index * 97)
-            while x < W + 40:
-                bw = rng.randint(70, 155)
-                bh = rng.randint(180, 510)
-                top_y = 1510 - bh
-                d.rectangle((x, top_y, x + bw, 1515), fill=(8, 17, 43, 225), outline=(*accent, 95), width=2)
-                for wx in range(x + 14, x + bw - 8, 24):
-                    for wy in range(top_y + 22, 1490, 34):
-                        if rng.random() > 0.55:
-                            d.rectangle((wx, wy, wx + 7, wy + 12), fill=(*accent, 100))
-                x += bw + rng.randint(8, 22)
-        elif motif == 1:
-            # Abstract street map and a highlighted route.
-            for x in range(-100, W + 100, 130):
-                d.line((x, 300, x + 220, 1580), fill=(*accent, 38), width=5)
-            for y in range(360, 1600, 145):
-                d.line((40, y, 1040, y - 90), fill=(140, 175, 220, 32), width=4)
-            route = [(110, 1440), (260, 1280), (420, 1320), (590, 1080), (760, 1120), (950, 860)]
-            d.line(route, fill=(*accent, 170), width=12, joint="curve")
-            for px, py in (route[0], route[-1]):
-                d.ellipse((px-18, py-18, px+18, py+18), fill=(*accent, 235))
-        elif motif == 2:
-            # Radar rings and scan sweep.
-            cx, cy = 540, 1030
-            for radius in (170, 300, 430, 560):
-                d.ellipse((cx-radius, cy-radius, cx+radius, cy+radius), outline=(*accent, 48), width=4)
-            d.line((cx, cy, 930, 680), fill=(*accent, 155), width=8)
-            for px, py in ((310, 880), (690, 1110), (760, 790), (420, 1270)):
-                d.ellipse((px-10, py-10, px+10, py+10), fill=(*accent, 210))
-        else:
-            # Technical HUD ticks and a stylised speed dial.
-            cx, cy = 540, 1260
-            d.arc((cx-330, cy-330, cx+330, cy+330), 190, 350, fill=(*accent, 170), width=12)
-            for tick in range(13):
-                angle = math.radians(190 + tick * (160 / 12))
-                x1, y1 = cx + math.cos(angle)*290, cy + math.sin(angle)*290
-                x2, y2 = cx + math.cos(angle)*325, cy + math.sin(angle)*325
-                d.line((x1, y1, x2, y2), fill=(*accent, 150), width=5)
-            d.line((cx, cy, cx+205, cy-150), fill=(255, 255, 255, 180), width=9)
         d.rounded_rectangle((46, 112, 1034, 1808), radius=52, outline=(*accent, 220), width=5)
         d.text((86, 190), "PIXELVICE  /  GTA DAILY", font=_font(31), fill=(220, 245, 255, 255))
         d.text((86, 265), f"EDIT {index:02d} / {total:02d}", font=_font(26), fill=(*accent, 255))
@@ -171,6 +132,7 @@ def _make_original_audio_bed(path, duration):
 
 def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root):
     # 24 editorial beats: a visual change about every 2.5 seconds.
+    # With approved footage available, 20 of 24 beats use real gameplay.
     title = topic["title"].strip()
     angle = topic["angle"].strip()
     beats = [
@@ -209,7 +171,7 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     segment_paths = []
 
     for index, (headline, caption) in enumerate(beats, 1):
-        use_footage = bool(gameplay_clips) and index % 2 == 0
+        use_footage = uses_gameplay(index, len(beats), bool(gameplay_clips))
         visual = Path(temp_root) / f"beat_{index:02d}.png"
         _make_visual(visual, headline, caption, index, len(beats), footage=use_footage)
         segment = Path(temp_root) / f"segment_{index:02d}.mp4"
