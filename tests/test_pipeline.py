@@ -102,6 +102,21 @@ class PipelineTests(unittest.TestCase):
                 clips = get_licensed_gameplay_clips()
             self.assertEqual([p.name for p in clips], ["approved.mp4"])
 
+    def test_stream_moment_supports_any_game_and_creator(self):
+        topic = {
+            "title": "A streamer loses it during a live challenge",
+            "game": "Minecraft",
+            "category": "funny_live_reaction",
+            "moment_type": "funny_live_reaction",
+            "creator_name": "InternationalCreator",
+            "setup": "The creator was attempting a difficult live challenge.",
+            "what_happened": "An unexpected event changed the run.",
+            "why_it_landed": "The timing and reaction made viewers laugh."
+        }
+        script = build_script(topic)
+        self.assertIn("Minecraft", script)
+        self.assertIn("InternationalCreator", script)
+
 
 if __name__ == "__main__":
     unittest.main()
