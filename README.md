@@ -28,12 +28,22 @@ Only clips with a file, source, licence, and confirmed permission are used. A pu
 - Upload uses the official YouTube Data API when OAuth secrets are configured.
 - Upload defaults to **private**. Change repository variable `PUBLISH_MODE` to `public` only after reviewing the generated video.
 
-Add these as **Repository secrets**:
-- `YOUTUBE_CLIENT_ID`
-- `YOUTUBE_CLIENT_SECRET`
-- `YOUTUBE_REFRESH_TOKEN`
+### One-time YouTube authorization
 
-Never put credentials in code or chat.
+This is the only account-authorization step; GitHub cannot create a refresh token on your behalf.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create/select a project and enable **YouTube Data API v3**.
+2. Configure the OAuth consent screen. Add your own Google account as a test user if the app is in Testing.
+3. Create an OAuth client with application type **Desktop app** and download its JSON file.
+4. On your laptop, clone this repository, install dependencies with `python -m pip install -r requirements.txt`, and save that downloaded file in the repository root as `client_secret.json`.
+5. Run `python scripts/get_youtube_refresh_token.py` and authorize the YouTube channel that should receive the Shorts.
+6. In GitHub → Settings → Secrets and variables → Actions, add these **Repository secrets**:
+   - `YOUTUBE_CLIENT_ID` — from the downloaded OAuth JSON.
+   - `YOUTUBE_CLIENT_SECRET` — from the downloaded OAuth JSON.
+   - `YOUTUBE_REFRESH_TOKEN` — printed once by the helper script.
+7. Delete your local `client_secret.json` after setup. Never commit it or share any token in chat.
+
+The workflow intentionally uploads as **private** by default. Review a generated Short first; only then set repository variable `PUBLISH_MODE` to `public` if you want unattended public publishing. The helper does not upload anything itself.
 
 ## Limits
 - GitHub Actions is scheduled cloud automation, not a 24/7 server. Runs can be delayed or limited.
