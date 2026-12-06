@@ -132,6 +132,18 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("Minecraft", script)
         self.assertIn("InternationalCreator", script)
 
+    def test_audio_energy_detector_ranks_louder_windows(self):
+        from src.analyze_authorized_clips import _rms_samples
+        quiet = _rms_samples([10, -10, 10, -10])
+        loud = _rms_samples([1000, -1000, 1000, -1000])
+        self.assertGreater(loud, quiet)
+
+    def test_creator_watchlist_does_not_assume_reuse_permission(self):
+        creators = json.loads(Path("creators.json").read_text(encoding="utf-8"))
+        for creator in creators["channels"]:
+            self.assertEqual(creator["reuse_permission"], "unknown")
+            self.assertFalse(creator["permission_evidence"])
+
 
 if __name__ == "__main__":
     unittest.main()
