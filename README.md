@@ -36,9 +36,9 @@ This is an editorial starter list, not a claim that these are the definitive glo
 ## Livestream discovery (new)
 - `src/discover_streams.py` searches public YouTube live streams for the configured keywords and any enabled creator channels.
 - Add channel IDs to `creators.json` to monitor specific creators. The starter file includes game/moment search terms but no selected creators.
-- Add the GitHub Actions secret `YOUTUBE_DATA_API_KEY`, then run **Actions → Discover Stream Moments → Run workflow**. It also runs every six hours once configured.
-- The workflow saves `discovered_streams.json` as an artifact containing public titles, channel names, timestamps and links. This is a discovery shortlist, not a video download or a verified funny-moment detector.
-- You must review candidate videos and confirm clip reuse rights before supplying footage to the editor. The next stage is permission-aware clip ingest and timestamp-based moment review.
+- Add the GitHub Actions secret `YOUTUBE_DATA_API_KEY`, then run **Actions → Discover Stream Moments → Run workflow**. It runs once daily (13:00 UTC) once configured.
+- The workflow saves `discovered_streams.json`, `ranked_candidates.json`, and `moments_review_queue.json` as artifacts. Candidates are ranked using view velocity (40%), engagement rate (30%), comments per 1,000 views (20%), and freshness (10%). This is a video-level screening score, not proof of an exact standout timestamp.
+- You must review candidate videos and confirm clip reuse rights before supplying footage to the editor. A human editor must identify exact in/out timecodes, verify the signed agreement covers the source and intended use, and approve the moment. No timestamp or clip is auto-approved.
 
 ## Add an editor-reviewed moment
 1. Add a short vertical or landscape source clip to `assets/stream_moments/`.
@@ -47,7 +47,7 @@ This is an editorial starter list, not a claim that these are the definitive glo
 4. Write your own context, what happened, why viewers reacted, and a concise title. Do not present rumours as confirmed facts.
 5. Run **Actions → Pixelvice Daily Short → Run workflow**. The generated MP4 and preflight report are saved as an Actions artifact.
 
-A clip is eligible only when `permission_confirmed` is exactly `true`, and the manifest contains a source and licence/permission description. If no approved clips are available, the system uses original motion graphics and marks the preflight as waiting for authorized clips; it does not pretend those graphics are real livestream footage.
+A clip is eligible only when `permission_confirmed` and `permission_scope_checked` are exactly `true`, the manifest contains a source and licence/permission description, the permitted uses include editing, commentary and monetized YouTube use, YouTube is listed as a platform, and valid `clip_start_seconds` / `clip_end_seconds` are supplied. The renderer uses only that reviewed source window; it no longer seeks to arbitrary offsets. If no approved clips are available, the system uses original motion graphics and marks the preflight as waiting for authorized clips; it does not pretend those graphics are real livestream footage.
 
 ## Moment story format
 `moments.json` is an editor-curated queue, not an automatic scraper of other people's streams. It can include GTA 6 and any other game or livestream category, with funny, impressive, surprising, tense, or serious moments. Set `game`, `creator_name`, and `moment_type` for each entry. The source URL is for attribution/context and does not itself prove reuse rights.
@@ -67,7 +67,7 @@ Never put credentials in code or chat.
 
 ## Current limitations
 - YouTube public livestream discovery is implemented as a metadata-only workflow. It needs a YouTube Data API key (`YOUTUBE_DATA_API_KEY`) and the configured creator watchlist/keywords. It does not download videos or automatically decide which moment is funny/viral.
-- Twitch discovery, VOD moment ranking, timestamp extraction, and permission-aware clip ingest are not implemented yet.
+- Twitch discovery and automatic VOD timestamp extraction are not implemented. YouTube video-level ranking and a human timestamp-review queue are implemented.
 - It does not have blanket rights to any streamer footage. An authorized clip and an editor-reviewed moment entry are required.
 - GitHub Actions is scheduled cloud automation, not a 24/7 server. Runs can be delayed or limited.
 - No view count or viral result is guaranteed.
