@@ -39,13 +39,17 @@ def build_script(topic):
     title = topic["title"].strip()
     angle = topic["angle"].strip()
     return (
-        f"Stop scrolling. Here's the GTA detail worth talking about. {title}. "
+        f"Stop scrolling. Today we're breaking down {title}. "
         f"{angle} "
-        "But keep one thing clear: fan expectations are not confirmed features. "
-        "The best open worlds make every street, sound, and unexpected moment feel intentional. "
-        "That is the standard players should be watching for. "
-        "What would make the world feel truly alive to you? Drop your take below, "
-        "and follow Pixelvice for more fast, original gaming breakdowns."
+        "But here's what really matters: a massive map means nothing if every street feels exactly the same. "
+        "Great open-world design gives players reasons to look closer, explore side roads, notice background activity, "
+        "and discover small moments they were never forced to find. "
+        "The atmosphere matters just as much as the graphics. Sound, lighting, movement, interiors, and believable reactions "
+        "all work together to make a place feel alive. "
+        "And let's keep expectations honest: fan theories are not confirmed features. "
+        "Judge what is officially shown, not just what a rumor promises. "
+        "So here's the question: what single detail would make the next GTA world feel unforgettable to you? "
+        "Drop your answer in the comments, and follow Pixelvice for another original GTA breakdown tomorrow."
     )
 
 
