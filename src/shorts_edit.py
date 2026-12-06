@@ -137,7 +137,38 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     angle = topic.get("angle", topic.get("setup", "A live gaming moment with an unexpected turn.")).strip()
     game = topic.get("game", "Gaming").strip()
     moment_type = topic.get("moment_type", "gaming_moment").replace("_", " ").upper()
-    if topic.get("moment_type") or topic.get("creator_name"):
+    if topic.get("auto_detected_candidate"):
+        streamer = topic.get("creator_name", "THE STREAMER").strip().upper()
+        setup = topic.get("setup", "Here's the context behind the live moment.").strip()
+        happened = topic.get("what_happened", "The stream audio rises sharply here.").strip()
+        why = topic.get("why_it_landed", "This is a candidate moment that needs context.").strip()
+        beats = [
+            ("LIVE MOMENT", title),
+            ("STREAMER ON AIR", f"A live segment from {streamer}."),
+            ("SET THE SCENE", setup),
+            ("THE MOMENT BUILDS", "Watch what happens in the seconds around this point."),
+            ("AUDIO SPIKE", happened),
+            ("LOOK AT THE TIMING", "The surrounding seconds help explain the moment."),
+            ("DON'T MISS THE CONTEXT", "A loud reaction alone does not tell the whole story."),
+            ("THE CANDIDATE", why),
+            ("WATCH THE FULL BEAT", "Notice what happens just before and after the peak."),
+            ("LIVE STREAM ENERGY", "Every live moment has a story behind it."),
+            ("THE KEY DETAIL", "The context matters more than volume."),
+            ("WHAT HAPPENED NEXT?", "Stay with the moment and follow the sequence."),
+            ("STREAMER MOMENT", f"{streamer} live on stream."),
+            ("THE SETUP MATTERS", setup),
+            ("A CLOSER LOOK", "This highlight was selected for review by its audio peak."),
+            ("THE REACTION", "Listen closely and decide what stands out."),
+            ("MOMENT BREAKDOWN", title),
+            ("THE TAKEAWAY", "An audio peak is a clue, not a verdict."),
+            ("YOUR TAKE", "What do you think happened here?"),
+            ("JOIN THE DISCUSSION", "Share your interpretation in the comments."),
+            ("PIXELVICE", "Live gaming moments, with context."),
+            ("MORE STREAM MOMENTS", "Fresh highlights from authorized live feeds."),
+            ("FOLLOW PIXELVICE", "More gaming moments and fast edits."),
+            ("SEE YOU NEXT TIME", "More live moments. More context.")
+        ]
+    elif topic.get("moment_type") or topic.get("creator_name"):
         streamer = topic.get("creator_name", "THE STREAMER").strip().upper()
         setup = topic.get("setup", "Here's the context behind the live moment.").strip()
         happened = topic.get("what_happened", "Something unexpected happened live.").strip()
