@@ -27,7 +27,9 @@ jobs:
         run: python src/discover_streams.py
       - name: Rank candidates and build human review queue
         run: python src/rank_moments.py
-      - name: Save ranked candidates and review queue
+      - name: Analyze audio peaks in locally supplied authorized clips
+        run: python src/analyze_authorized_clips.py
+      - name: Save ranked candidates, review queue and audio moment candidates
         uses: actions/upload-artifact@v4
         with:
           name: discovered-stream-candidates
