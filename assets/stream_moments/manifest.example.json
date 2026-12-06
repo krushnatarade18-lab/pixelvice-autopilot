@@ -1,0 +1,10 @@
+{
+  "clips": [
+    {
+      "file": "assets/stream_moments/your-approved-clip.mp4",
+      "source": "Original creator URL or 'my own recording'",
+      "license": "Written permission for editing and monetized YouTube use",
+      "permission_confirmed": false
+    }
+  ]
+}
