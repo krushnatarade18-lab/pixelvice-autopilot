@@ -218,8 +218,17 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             source_window = clip["end_seconds"] - clip["start_seconds"]
             if source_window <= 0:
                 raise ValueError("Approved clip has an invalid source time range.")
-            source_seek = clip["start_seconds"]
-            source_duration = min(scene_duration, source_window)
+            assigned_beats = [
+                beat_no for beat_no in range(1, len(beats) + 1)
+                if uses_gameplay(beat_no, len(beats), True)
+                and ((beat_no // 2) - 1) % len(gameplay_clips) == clip_index
+            ]
+            occurrence = assigned_beats.index(index)
+            available_seek = max(0.0, source_window - scene_duration)
+            source_seek = clip["start_seconds"] + (
+                available_seek * occurrence / max(1, len(assigned_beats) - 1)
+            )
+            source_duration = min(scene_duration, clip["end_seconds"] - source_seek)
             cmd = [
                 "ffmpeg", "-y", "-ss", f"{source_seek:.3f}", "-t", f"{source_duration:.3f}",
                 "-i", str(clip["path"]),
