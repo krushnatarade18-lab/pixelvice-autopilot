@@ -29,27 +29,37 @@ def run(cmd):
 
 
 def choose_topic():
-    topics = json.loads((ROOT / "topics.json").read_text(encoding="utf-8"))
+    # Prefer an editor-reviewed international stream-moment queue when present.
+    moment_queue = ROOT / "moments.json"
+    queue_path = moment_queue if moment_queue.exists() else ROOT / "topics.json"
+    topics = json.loads(queue_path.read_text(encoding="utf-8"))
     if not topics:
-        raise RuntimeError("topics.json has no topics")
+        raise RuntimeError(f"{queue_path.name} has no entries")
     return topics[date.today().toordinal() % len(topics)]
 
 
 def build_script(topic):
+    # A reviewed moment gets an original explanation, not a repost pretending to be original.
+    if topic.get("moment_type"):
+        title = topic["title"].strip()
+        setup = topic.get("setup", "").strip()
+        what_happened = topic.get("what_happened", "").strip()
+        why_it_landed = topic.get("why_it_landed", "").strip()
+        return (
+            f"Okay, this live-stream moment is worth a closer look. {title}. "
+            f"{setup} {what_happened} "
+            f"Here's why viewers reacted: {why_it_landed} "
+            "The funny part is the contrast between what everyone expected and what actually happened. "
+            "We're breaking down the context, the reaction, and the detail you might have missed. "
+            "This is commentary and analysis, not just a clip repost. "
+            "What would your reaction have been? Tell us below, and follow Pixelvice for more international gaming moments."
+        )
     title = topic["title"].strip()
     angle = topic["angle"].strip()
     return (
-        f"Stop scrolling. Today we're breaking down {title}. "
-        f"{angle} "
-        "But here's what really matters: a massive map means nothing if every street feels exactly the same. "
-        "Great open-world design gives players reasons to look closer, explore side roads, notice background activity, "
-        "and discover small moments they were never forced to find. "
-        "The atmosphere matters just as much as the graphics. Sound, lighting, movement, interiors, and believable reactions "
-        "all work together to make a place feel alive. "
-        "And let's keep expectations honest: fan theories are not confirmed features. "
-        "Judge what is officially shown, not just what a rumor promises. "
-        "So here's the question: what single detail would make the next GTA world feel unforgettable to you? "
-        "Drop your answer in the comments, and follow Pixelvice for another original GTA breakdown tomorrow."
+        f"Stop scrolling. Today we're breaking down {title}. {angle} "
+        "We'll separate confirmed details from speculation and explain why this moment matters to players. "
+        "What do you think? Drop your take below, and follow Pixelvice for more international gaming moments."
     )
 
 
@@ -126,8 +136,13 @@ def get_licensed_gameplay_clips():
     Read only clips explicitly listed in assets/gameplay/manifest.json.
     Each entry must document permission and a usable licence/source.
     """
-    manifest_path = ROOT / "assets" / "gameplay" / "manifest.json"
-    if not manifest_path.exists():
+    # Only creator-owned or explicitly licensed stream/gameplay clips are eligible.
+    candidates = [
+        ROOT / "assets" / "stream_moments" / "manifest.json",
+        ROOT / "assets" / "gameplay" / "manifest.json",
+    ]
+    manifest_path = next((p for p in candidates if p.exists()), None)
+    if manifest_path is None:
         return []
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -184,10 +199,10 @@ def render(topic, script, audio_path):
         "resolution": "1080x1920",
         "video_stream": True,
         "audio_stream": True,
-        "gameplay_status": "READY" if gameplay_clips else "MISSING_USER_FOOTAGE",
-        "gameplay_clip_count": len(gameplay_clips),
-        "expected_gameplay_beats": 20 if gameplay_clips else 0,
-        "expected_gameplay_coverage_percent": 83.3 if gameplay_clips else 0
+        "footage_status": "AUTHORIZED_CLIPS_READY" if gameplay_clips else "WAITING_FOR_AUTHORIZED_CLIPS",
+        "authorized_clip_count": len(gameplay_clips),
+        "expected_footage_beats": 20 if gameplay_clips else 0,
+        "expected_footage_coverage_percent": 83.3 if gameplay_clips else 0
     }, indent=2), encoding="utf-8")
     (OUT / "script.txt").write_text(script, encoding="utf-8")
     (OUT / "metadata.json").write_text(json.dumps({
@@ -202,9 +217,9 @@ def render(topic, script, audio_path):
         "privacy": PUBLISH_MODE,
         "target_duration_seconds": 60,
         "rendered_duration_seconds": round(actual_duration, 2),
-        "gameplay_status": "READY" if gameplay_clips else "MISSING_USER_FOOTAGE",
-        "gameplay_clip_count": len(gameplay_clips),
-        "expected_gameplay_coverage_percent": 83.3 if gameplay_clips else 0,
+        "footage_status": "AUTHORIZED_CLIPS_READY" if gameplay_clips else "WAITING_FOR_AUTHORIZED_CLIPS",
+        "authorized_clip_count": len(gameplay_clips),
+        "expected_footage_coverage_percent": 83.3 if gameplay_clips else 0,
         "edit_style": "high-energy documentary pacing; frequent cuts; kinetic captions; zooms; original SFX"
     }, indent=2), encoding="utf-8")
 
