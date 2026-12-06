@@ -21,12 +21,17 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Discover public livestreams
+      - name: Discover public livestreams and audience metrics
         run: python src/discover_streams.py
-      - name: Save candidate list
+      - name: Rank candidates and build human review queue
+        run: python src/rank_moments.py
+      - name: Save ranked candidates and review queue
         uses: actions/upload-artifact@v4
         with:
           name: discovered-stream-candidates
-          path: output/discovered_streams.json
+          path: |
+            output/discovered_streams.json
+            output/ranked_candidates.json
+            output/moments_review_queue.json
           if-no-files-found: error
           retention-days: 7
