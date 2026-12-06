@@ -1,0 +1,10 @@
+{
+  "clips": [
+    {
+      "file": "assets/gameplay/your-clip.mp4",
+      "source": "Your own gameplay recording or the creator's permission URL",
+      "license": "Your own recording / written permission / applicable licence",
+      "permission_confirmed": false
+    }
+  ]
+}
