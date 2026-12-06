@@ -4,39 +4,37 @@ Phone-friendly, GitHub Actions-based starter for one original GTA-focused Short 
 
 ## What it does
 - Runs daily on GitHub Actions and can also be started manually.
-- Selects the next approved topic from `topics.json`.
-- Writes a short original narration from the topic brief.
-- Generates an English US voiceover with Edge TTS.
-- Creates a vertical 1080x1920 motion-graphics video with captions and sound bed.
+- Selects an approved topic from `topics.json`.
+- Creates original US-English narration and voiceover.
+- Builds a vertical 1080x1920 Short with fast cuts, zooms, colour grading and captions.
+- Mixes in gameplay clips only when they are explicitly listed in the permission-checked asset manifest.
 - Uploads through the official YouTube Data API when YouTube OAuth secrets are configured.
-- Defaults to **private** uploads. Change the repository variable `PUBLISH_MODE` to `public` only after testing.
+- Defaults to **private** uploads.
 
-## Important limits
-- This starter does **not** download Rockstar trailers or random gameplay clips. Public trailer availability is not a reuse licence. Use your own gameplay capture or media you have permission to use.
-- If no approved footage is supplied, it creates original animated graphic scenes rather than pretending to contain real GTA gameplay.
-- Edge TTS is a third-party online TTS service; availability and terms can change. This is not guaranteed unlimited hosting or unlimited AI generation.
-- GitHub Actions is scheduled cloud automation, not a 24/7 server. Scheduled runs can be delayed or disabled by platform limits.
-- YouTube upload requires OAuth consent and API credentials. No account can be connected automatically without your authorization.
+## Gameplay clips
+Put gameplay files in `assets/gameplay/` and list each file in `assets/gameplay/manifest.json`. Start with `manifest.example.json`.
 
-## One-time YouTube setup (when ready)
-Create a Google Cloud project, enable YouTube Data API v3, configure OAuth consent, and create OAuth credentials. Generate a refresh token for the YouTube channel you own. Add these as **Repository secrets**:
+For each clip, provide:
+- `file`: path relative to the repository root.
+- `source`: creator/source URL or a note that it is your own recording.
+- `license`: the licence or written permission basis.
+- `permission_confirmed`: set to `true` only after confirming that the clip may be edited and used in a monetized YouTube video.
+
+The renderer uses approved clips as short alternating gameplay shots, with original graphic cards between them. Unlisted clips and entries without source/licence details or permission confirmation are ignored. A public YouTube/Google video is not automatically reusable.
+
+## YouTube setup
+Create a Google Cloud project, enable YouTube Data API v3, configure OAuth consent, and authorize the YouTube channel you own. Add these as **Repository secrets**:
 - `YOUTUBE_CLIENT_ID`
 - `YOUTUBE_CLIENT_SECRET`
 - `YOUTUBE_REFRESH_TOKEN`
 
-Add repository variable:
-- `PUBLISH_MODE`: `private` (recommended for first test) or `public`.
+Set repository variable `PUBLISH_MODE` to `private` for testing. Change to `public` only when you deliberately want public publishing. Never put credentials in code or chat.
 
-Never put credentials in code or commit them.
-
-## Add your own gameplay footage
-Upload permitted vertical or landscape clips into `media/` (or attach them as a workflow artifact in a future extension). The current version renders original motion graphics; it deliberately avoids automatically copying copyrighted trailer footage.
-
-## Configure topics
-Edit `topics.json`. Each topic should contain a factual, specific angle and a short source note. Review facts before adding them. Avoid misleading claims, leaks presented as facts, or fabricated gameplay features.
+## Limits
+- GitHub Actions is scheduled cloud automation, not a 24/7 server. Runs can be delayed or limited.
+- Edge TTS is an online service; availability and terms can change.
+- No view count or viral result is guaranteed.
+- If no approved gameplay clips are present, the Short uses original motion graphics instead of pretending to show game footage.
 
 ## Run
-Open **Actions → Pixelvice Daily Short → Run workflow**. The scheduled run is daily at 13:30 UTC (19:00 India Standard Time). First run locally or manually with `PUBLISH_MODE=private`.
-
-## Current stage
-This is the first working scaffold. It still needs your YouTube OAuth secrets and a reviewed topic queue before it can publish to your channel.
+Open **Actions → Pixelvice Daily Short → Run workflow**. The schedule is daily at 13:30 UTC (19:00 India Standard Time).
