@@ -31,7 +31,7 @@ def score_window(start, end, energy_dbfs, transcript_segments):
         text_parts.append(text)
         lowered = text.lower()
         for phrase, weight in REACTION_TERMS.items():
-            if re.search(r"(?<!\\w)" + re.escape(phrase) + r"(?!\\w)", lowered):
+            if re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", lowered):
                 speech_score += weight
                 matched.append(phrase)
     energy_score = max(0.0, min(1.0, (float(energy_dbfs) + 42.0) / 30.0))
