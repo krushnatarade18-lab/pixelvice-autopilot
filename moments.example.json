@@ -1,5 +1,7 @@
 [
   {
+    "game": "GTA 6 or another game",
+    "category": "funny_live_reaction",
     "moment_type": "funny_live_reaction",
     "creator_name": "Streamer name",
     "title": "The unexpected moment that made the chat react",
@@ -8,6 +10,7 @@
     "why_it_landed": "Explain the timing, surprise, skill, or reaction that made the moment memorable.",
     "source_url": "https://example.com/source-vod",
     "clip_file": "assets/stream_moments/your-approved-clip.mp4",
-    "permission_confirmed": false
+    "permission_confirmed": false,
+    "editor_reviewed": false
   }
 ]
