@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CAPTURE_DIR = ROOT / "assets" / "stream_moments" / "captured"
 MANIFEST = ROOT / "assets" / "stream_moments" / "manifest.json"
 MAX_SOURCES = 5
-CAPTURE_SECONDS = 150
+CAPTURE_SECONDS = 90
 MAX_BYTES = 1_500_000_000
 
 
