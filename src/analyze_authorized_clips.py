@@ -11,6 +11,8 @@ import tempfile
 import wave
 from pathlib import Path
 
+from src.funny_moment_ai import score_window, transcribe_media
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "output" / "audio_moment_candidates.json"
 MANIFESTS = [
@@ -97,7 +99,21 @@ def main():
         except (subprocess.CalledProcessError, OSError) as exc:
             print(f"Could not analyze {entry['_path'].name}: {exc}")
             continue
+        try:
+            transcript = transcribe_media(
+                entry["_path"], entry["_start"], entry["_end"] - entry["_start"]
+            )
+            ai_status = "WHISPER_TINY_EN_TRANSCRIPT_AVAILABLE"
+        except Exception as exc:
+            transcript = []
+            ai_status = f"TRANSCRIPTION_UNAVAILABLE: {type(exc).__name__}"
+            print(f"AI transcription unavailable for {entry['_path'].name}: {exc}")
+
         for rank, window in enumerate(windows, 1):
+            ai_result = score_window(
+                window["start_seconds"], window["end_seconds"],
+                window["audio_energy_dbfs"], transcript
+            )
             candidates.append({
                 "source_file": str(entry["_path"].relative_to(ROOT)),
                 "source": entry.get("source", ""),
@@ -107,17 +123,19 @@ def main():
                 "permission_scope_checked": True,
                 "candidate_rank_for_source": rank,
                 **window,
-                "candidate_signal": "HIGH_AUDIO_ENERGY_REVIEW_ONLY",
-                "moment_type": "UNCLASSIFIED",
-                "funny_moment_confirmed": False,
+                "candidate_signal": "AI_SPEECH_AND_AUDIO_REVIEW_SCORE",
+                "ai_detector": "faster-whisper tiny.en + time-aligned reaction-language and audio-energy scoring",
+                "ai_transcription_status": ai_status,
+                **ai_result,
+                "moment_type": "AI_CANDIDATE_REQUIRES_CONTEXT_REVIEW",
                 "editor_approved": False,
-                "review_note": "Listen and inspect the video. Loud audio is not proof that the moment is funny or suitable."
+                "review_note": "AI scores speech cues and audio energy only. It does not understand the full visual joke or certify humour; inspect context before approval."
             })
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps({
         "candidate_count": len(candidates),
-        "method": "RMS audio-energy peaks in 2-second windows, 1-second hop, from permission-checked local media only.",
-        "limitations": "This does not identify humour, transcribe speech, infer context, or grant reuse rights. Human review remains mandatory.",
+        "method": "faster-whisper tiny.en speech transcription aligned to 2-second audio-energy windows, scored with reaction-language cues and loudness.",
+        "limitations": "This is AI-assisted highlight triage, not reliable humour understanding. It may miss visual jokes, sarcasm, language nuance, and context. It never grants reuse rights or auto-approves clips; human review remains mandatory.",
         "candidates": candidates
     }, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Wrote {len(candidates)} review candidates to {OUT}")
