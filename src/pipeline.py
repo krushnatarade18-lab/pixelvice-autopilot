@@ -45,9 +45,13 @@ def build_script(topic):
         setup = topic.get("setup", "").strip()
         what_happened = topic.get("what_happened", "").strip()
         why_it_landed = topic.get("why_it_landed", "").strip()
+        creator = topic.get("creator_name", "").strip()
+        game = topic.get("game", "").strip()
+        attribution = f"This moment comes from {creator}. " if creator else ""
+        game_context = f"It happened in {game}. " if game else ""
         return (
             f"Okay, this live-stream moment is worth a closer look. {title}. "
-            f"{setup} {what_happened} "
+            f"{attribution}{game_context}{setup} {what_happened} "
             f"Here's why viewers reacted: {why_it_landed} "
             "The funny part is the contrast between what everyone expected and what actually happened. "
             "We're breaking down the context, the reaction, and the detail you might have missed. "
