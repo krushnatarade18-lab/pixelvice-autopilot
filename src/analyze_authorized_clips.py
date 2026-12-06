@@ -11,7 +11,10 @@ import tempfile
 import wave
 from pathlib import Path
 
-from src.funny_moment_ai import score_window, transcribe_media
+try:
+    from src.funny_moment_ai import score_window, transcribe_media
+except ModuleNotFoundError:  # Direct execution: python src/analyze_authorized_clips.py
+    from funny_moment_ai import score_window, transcribe_media
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "output" / "audio_moment_candidates.json"
