@@ -111,6 +111,37 @@ async def make_voice(script, path):
     await communicate.save(str(path))
 
 
+
+def get_licensed_gameplay_clips():
+    """
+    Read only clips explicitly listed in assets/gameplay/manifest.json.
+    Each entry must document permission and a usable licence/source.
+    """
+    manifest_path = ROOT / "assets" / "gameplay" / "manifest.json"
+    if not manifest_path.exists():
+        return []
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        raise RuntimeError("Invalid assets/gameplay/manifest.json") from exc
+    clips = []
+    for item in manifest.get("clips", []):
+        if item.get("permission_confirmed") is not True:
+            continue
+        if not item.get("license") or not item.get("source"):
+            continue
+        rel = Path(item.get("file", ""))
+        if rel.is_absolute() or ".." in rel.parts:
+            continue
+        path = (ROOT / rel).resolve()
+        if not path.is_relative_to(ROOT) or not path.is_file():
+            continue
+        if path.suffix.lower() not in {".mp4", ".mov", ".mkv", ".webm"}:
+            continue
+        clips.append(path)
+    return clips
+
+
 def render(topic, script, audio_path):
     OUT.mkdir(exist_ok=True)
     beats = [
@@ -133,27 +164,45 @@ def render(topic, script, audio_path):
             p = Path(td) / f"scene_{i:02d}.png"
             make_scene(p, head, sub, i, len(beats))
             paths.append(p)
+
+        gameplay = get_licensed_gameplay_clips()
         inputs = []
         for p in paths:
             inputs += ["-loop", "1", "-framerate", "1", "-t", "1", "-i", str(p)]
+        for clip in gameplay:
+            inputs += ["-stream_loop", "-1", "-i", str(clip)]
+
         filters = []
         labels = []
         frames = int(SCENE_SECONDS * FPS)
+        clip_cursor = 0
         for i in range(len(paths)):
-            # Faster push-in on alternating shots; vibrant editorial grade and crisp detail.
-            z = "1.0+0.00075*on" if i % 2 == 0 else "1.0+0.00105*on"
-            filters.append(
-                f"[{i}:v]scale=1188:2112,zoompan=z='{z}':"
-                f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps={FPS},"
-                "setsar=1,eq=contrast=1.13:saturation=1.38:gamma=0.98,"
-                "unsharp=5:5:0.65:3:3:0.25,vignette=PI/5,format=yuv420p"
-                f"[v{i}]"
-            )
+            use_gameplay = bool(gameplay) and i % 2 == 1
+            if use_gameplay:
+                input_index = len(paths) + (clip_cursor % len(gameplay))
+                clip_cursor += 1
+                filters.append(
+                    f"[{input_index}:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+                    f"crop=1080:1920,fps={FPS},trim=duration={SCENE_SECONDS},"
+                    f"setpts=PTS-STARTPTS,eq=contrast=1.13:saturation=1.38:gamma=0.98,"
+                    f"unsharp=5:5:0.65:3:3:0.25,vignette=PI/5,format=yuv420p[v{i}]"
+                )
+            else:
+                # Fast alternating push-ins on original title cards.
+                z = "1.0+0.00075*on" if i % 2 == 0 else "1.0+0.00105*on"
+                filters.append(
+                    f"[{i}:v]scale=1188:2112,zoompan=z='{z}':"
+                    f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps={FPS},"
+                    "setsar=1,eq=contrast=1.13:saturation=1.38:gamma=0.98,"
+                    "unsharp=5:5:0.65:3:3:0.25,vignette=PI/5,format=yuv420p"
+                    f"[v{i}]"
+                )
             labels.append(f"[v{i}]")
         filters.append("".join(labels) + f"concat=n={len(paths)}:v=1:a=0[vout]")
+        audio_index = len(paths) + len(gameplay)
         cmd = ["ffmpeg", "-y", *inputs, "-i", str(audio_path),
                "-filter_complex", ";".join(filters),
-               "-map", "[vout]", "-map", f"{len(paths)}:a",
+               "-map", "[vout]", "-map", f"{audio_index}:a",
                "-af", "highpass=f=80,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,alimiter=limit=0.92",
                "-t", "42", "-c:v", "libx264", "-preset", "veryfast",
                "-crf", "20", "-c:a", "aac", "-b:a", "192k",
