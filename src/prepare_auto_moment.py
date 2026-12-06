@@ -31,7 +31,13 @@ def prepare():
     if not candidates:
         print("No high-energy candidate windows were detected.")
         return False
-    candidate = max(candidates, key=lambda row: float(row.get("audio_energy_dbfs", -120)))
+    candidate = max(
+        candidates,
+        key=lambda row: (
+            float(row.get("ai_highlight_score", 0)),
+            float(row.get("audio_energy_dbfs", -120))
+        )
+    )
     rel = Path(candidate.get("source_file", ""))
     if rel.is_absolute() or ".." in rel.parts:
         raise RuntimeError("Candidate source path is invalid.")
@@ -62,12 +68,23 @@ def prepare():
         "creator_name": creator,
         "title": f"A standout live moment from {creator}",
         "setup": f"{creator} is live, and this section captures a moment worth a closer look.",
-        "what_happened": "The audio rises sharply during this section of the stream.",
-        "why_it_landed": "The energy peak makes this a candidate highlight; the surrounding context matters more than volume alone.",
+        "what_happened": (
+            candidate.get("transcript_excerpt")
+            or "The audio rises sharply during this section of the stream."
+        ),
+        "why_it_landed": (
+            "AI reaction cues detected: " + ", ".join(candidate.get("reaction_cues", []))
+            if candidate.get("reaction_cues")
+            else "The audio and speech signals make this a review candidate; surrounding context still matters."
+        ),
+        "ai_highlight_score": candidate.get("ai_highlight_score", 0),
+        "reaction_cues": candidate.get("reaction_cues", []),
+        "transcript_excerpt": candidate.get("transcript_excerpt", ""),
         "auto_detected_candidate": True,
         "candidate_audio_energy_dbfs": candidate.get("audio_energy_dbfs"),
         "source_url": "",
-        "editor_approved": False
+        "editor_approved": False,
+        "human_review_required": True
     }], indent=2), encoding="utf-8")
     print(f"Prepared a {end-start:.1f}s candidate window from {creator}; audio peak {candidate.get('audio_energy_dbfs')} dBFS.")
     return True
