@@ -132,6 +132,21 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("Minecraft", script)
         self.assertIn("InternationalCreator", script)
 
+    def test_discovery_queue_keeps_public_candidates_but_never_approves_them(self):
+        from src.rank_moments import build_review_queue
+        queue = build_review_queue([{
+            "video_id": "abc123",
+            "title": "Public gameplay moment",
+            "url": "https://www.youtube.com/watch?v=abc123",
+            "creator_permission_reported": False,
+            "review_status": "HOLD_PERMISSION_NOT_RECORDED"
+        }])
+        self.assertEqual(len(queue), 1)
+        self.assertFalse(queue[0]["production_eligible"])
+        self.assertFalse(queue[0]["editor_approved"])
+        self.assertFalse(queue[0]["permission_scope_checked"])
+        self.assertIn("written permission", queue[0]["hold_reason"])
+
     def test_audio_energy_detector_ranks_louder_windows(self):
         from src.analyze_authorized_clips import _rms_samples
         quiet = _rms_samples([10, -10, 10, -10])
