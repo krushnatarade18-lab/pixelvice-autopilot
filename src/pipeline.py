@@ -161,6 +161,29 @@ def render(topic, script, audio_path):
             output_path=OUT / "pixelvice_short.mp4",
             temp_root=td,
         )
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
+         "-show_entries", "format=duration", "-of", "json", str(OUT / "pixelvice_short.mp4")],
+        check=True, capture_output=True, text=True
+    )
+    media_info = json.loads(probe.stdout)
+    streams = media_info.get("streams", [])
+    video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    audio_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    actual_duration = float(media_info.get("format", {}).get("duration", 0))
+    if not video_stream or not audio_stream:
+        raise RuntimeError("Preflight failed: MP4 must contain both video and audio streams.")
+    if (video_stream.get("width"), video_stream.get("height")) != (1080, 1920):
+        raise RuntimeError("Preflight failed: output must be 1080x1920 vertical.")
+    if not 44.0 <= actual_duration <= 61.0:
+        raise RuntimeError(f"Preflight failed: expected a 45-60 second Short, got {actual_duration:.2f}s.")
+    (OUT / "preflight.json").write_text(json.dumps({
+        "status": "PASS",
+        "duration_seconds": round(actual_duration, 2),
+        "resolution": "1080x1920",
+        "video_stream": True,
+        "audio_stream": True
+    }, indent=2), encoding="utf-8")
     (OUT / "script.txt").write_text(script, encoding="utf-8")
     (OUT / "metadata.json").write_text(json.dumps({
         "title": topic["title"] + " | GTA 6 Breakdown #Shorts",
@@ -173,7 +196,7 @@ def render(topic, script, audio_path):
         "tags": ["GTA6", "GTA", "Gaming", "RockstarGames", "Shorts"],
         "privacy": PUBLISH_MODE,
         "target_duration_seconds": 60,
-        "rendered_duration_seconds": round(duration, 2),
+        "rendered_duration_seconds": round(actual_duration, 2),
         "edit_style": "high-energy documentary pacing; frequent cuts; kinetic captions; zooms; original SFX"
     }, indent=2), encoding="utf-8")
 
