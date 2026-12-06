@@ -153,11 +153,12 @@ def get_licensed_gameplay_clips():
 
 def render(topic, script, audio_path):
     OUT.mkdir(exist_ok=True)
+    gameplay_clips = get_licensed_gameplay_clips()
     with tempfile.TemporaryDirectory() as td:
         duration = render_heavy_short(
             topic=topic,
             audio_path=audio_path,
-            gameplay_clips=get_licensed_gameplay_clips(),
+            gameplay_clips=gameplay_clips,
             output_path=OUT / "pixelvice_short.mp4",
             temp_root=td,
         )
@@ -182,7 +183,11 @@ def render(topic, script, audio_path):
         "duration_seconds": round(actual_duration, 2),
         "resolution": "1080x1920",
         "video_stream": True,
-        "audio_stream": True
+        "audio_stream": True,
+        "gameplay_status": "READY" if gameplay_clips else "MISSING_USER_FOOTAGE",
+        "gameplay_clip_count": len(gameplay_clips),
+        "expected_gameplay_beats": 20 if gameplay_clips else 0,
+        "expected_gameplay_coverage_percent": 83.3 if gameplay_clips else 0
     }, indent=2), encoding="utf-8")
     (OUT / "script.txt").write_text(script, encoding="utf-8")
     (OUT / "metadata.json").write_text(json.dumps({
@@ -197,6 +202,9 @@ def render(topic, script, audio_path):
         "privacy": PUBLISH_MODE,
         "target_duration_seconds": 60,
         "rendered_duration_seconds": round(actual_duration, 2),
+        "gameplay_status": "READY" if gameplay_clips else "MISSING_USER_FOOTAGE",
+        "gameplay_clip_count": len(gameplay_clips),
+        "expected_gameplay_coverage_percent": 83.3 if gameplay_clips else 0,
         "edit_style": "high-energy documentary pacing; frequent cuts; kinetic captions; zooms; original SFX"
     }, indent=2), encoding="utf-8")
 
