@@ -8,13 +8,15 @@ from pathlib import Path
 from textwrap import wrap
 
 import edge_tts
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "output"
 W, H = 1080, 1920
 VOICE = os.getenv("TTS_VOICE", "en-US-GuyNeural")
 PUBLISH_MODE = os.getenv("PUBLISH_MODE", "private").lower()
+FPS = 25
+SCENE_SECONDS = 3.5
 
 
 def run(cmd):
@@ -25,20 +27,20 @@ def choose_topic():
     topics = json.loads((ROOT / "topics.json").read_text(encoding="utf-8"))
     if not topics:
         raise RuntimeError("topics.json has no topics")
-    day_number = date.today().toordinal()
-    return topics[day_number % len(topics)]
+    return topics[date.today().toordinal() % len(topics)]
 
 
 def build_script(topic):
     title = topic["title"].strip()
     angle = topic["angle"].strip()
     return (
-        f"Here is something worth thinking about. {title}. "
+        f"Stop scrolling. Here's the GTA detail worth talking about. {title}. "
         f"{angle} "
-        "The interesting part is how these details shape the way a player experiences the world. "
-        "Good game design is not only about a huge map. It is also about the small moments that make exploration feel rewarding. "
-        "What detail matters most to you? Share your take in the comments. "
-        "Follow Pixelvice for more clear, original gaming breakdowns."
+        "But keep one thing clear: fan expectations are not confirmed features. "
+        "The best open worlds make every street, sound, and unexpected moment feel intentional. "
+        "That is the standard players should be watching for. "
+        "What would make the world feel truly alive to you? Drop your take below, "
+        "and follow Pixelvice for more fast, original gaming breakdowns."
     )
 
 
@@ -53,47 +55,77 @@ def get_font(size, bold=False):
     return ImageFont.load_default()
 
 
-def make_scene(path, headline, subline, index, total):
-    # Original motion-graphic card; no copyrighted game assets are copied.
-    img = Image.new("RGB", (W, H), (9, 13, 24))
-    d = ImageDraw.Draw(img)
+def gradient_background():
+    # Original high-energy neon backdrop, not copied from game artwork.
+    img = Image.new("RGB", (W, H))
+    px = img.load()
+    top = (7, 12, 38)
+    bottom = (40, 8, 62)
     for y in range(H):
-        t = y / H
-        c = (int(10 + 8*t), int(15 + 12*t), int(28 + 28*t))
-        d.line((0, y, W, y), fill=c)
-    # Abstract neon-style panels and progress line.
-    d.rounded_rectangle((72, 180, 1008, 1740), radius=48, outline=(54, 83, 126), width=5)
-    d.rounded_rectangle((105, 250, 975, 265), radius=7, fill=(83, 184, 255))
-    d.text((110, 320), "PIXELVICE  /  GTA DISCUSSION", font=get_font(34, True), fill=(130, 205, 255))
-    d.text((110, 430), f"{index:02d}  /  {total:02d}", font=get_font(32, True), fill=(160, 170, 190))
-    y = 620
-    for line in wrap(headline.upper(), 19):
-        d.text((110, y), line, font=get_font(76, True), fill=(248, 250, 255), stroke_width=1)
-        y += 105
-    y += 60
-    for line in wrap(subline, 30):
-        d.text((110, y), line, font=get_font(39), fill=(180, 198, 220))
-        y += 58
-    d.rounded_rectangle((110, 1540, 970, 1600), radius=18, fill=(24, 46, 75))
-    d.text((140, 1550), "ORIGINAL GAMING COMMENTARY", font=get_font(27, True), fill=(170, 220, 255))
-    img.save(path, quality=94)
+        t = y / (H - 1)
+        wave = int(12 * (1 + __import__("math").sin(t * 8)))
+        c = tuple(min(255, int(top[i] * (1-t) + bottom[i] * t + (wave if i == 2 else wave//3))) for i in range(3))
+        for x in range(W):
+            px[x, y] = c
+    return img
+
+
+def make_scene(path, headline, subline, index, total):
+    import math
+    img = gradient_background()
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    # Large neon light blooms and diagonal motion streaks.
+    gd.ellipse((-300, 250, 650, 1200), fill=(0, 210, 255, 45))
+    gd.ellipse((520, 800, 1450, 1850), fill=(255, 0, 160, 55))
+    for k in range(8):
+        y = 220 + k * 205
+        gd.line((0, y + 240, W, y - 120), fill=(65, 190, 255, 32), width=7)
+    glow = glow.filter(ImageFilter.GaussianBlur(90))
+    img = Image.alpha_composite(img.convert("RGBA"), glow)
+    d = ImageDraw.Draw(img)
+    accent = [(0, 220, 255), (255, 65, 170), (255, 190, 45), (100, 255, 130)][(index-1) % 4]
+    d.rounded_rectangle((54, 130, 1026, 1790), radius=54, outline=(*accent, 190), width=5)
+    d.rounded_rectangle((84, 170, 996, 190), radius=10, fill=(*accent, 255))
+    d.text((95, 245), "PIXELVICE  /  GTA • OPEN WORLD", font=get_font(31, True), fill=(220, 245, 255, 255))
+    d.text((95, 320), f"BEAT {index:02d}  /  {total:02d}", font=get_font(28, True), fill=(*accent, 255))
+    # Punchy headline with restrained line count for phone screens.
+    y = 600
+    for line in wrap(headline.upper(), 16)[:4]:
+        d.text((88, y), line, font=get_font(79, True), fill=(255, 255, 255, 255),
+               stroke_width=3, stroke_fill=(4, 8, 24, 255))
+        y += 112
+    y += 45
+    for line in wrap(subline, 31)[:4]:
+        d.text((95, y), line, font=get_font(39, True), fill=(207, 226, 246, 255))
+        y += 60
+    # Bottom kinetic progress marker.
+    d.rounded_rectangle((95, 1570, 985, 1585), radius=8, fill=(50, 65, 95, 255))
+    d.rounded_rectangle((95, 1570, 95 + int(890 * index / total), 1585), radius=8, fill=(*accent, 255))
+    d.text((95, 1640), "FAN DISCUSSION • NOT CONFIRMED GAMEPLAY", font=get_font(25, True), fill=(220, 230, 245, 255))
+    img.convert("RGB").save(path, quality=95)
 
 
 async def make_voice(script, path):
-    communicate = edge_tts.Communicate(script, VOICE, rate="-4%", pitch="-2Hz")
+    communicate = edge_tts.Communicate(script, VOICE, rate="+5%", pitch="-1Hz")
     await communicate.save(str(path))
 
 
 def render(topic, script, audio_path):
     OUT.mkdir(exist_ok=True)
-    # Six distinct editorial beats keep the screen changing throughout the Short.
     beats = [
-        ("WAIT—HERE'S THE DETAIL", topic["title"]),
-        ("THE BIG PICTURE", topic["angle"]),
-        ("LOOK CLOSER", "Small design choices can make a world feel more believable."),
-        ("WHY IT MATTERS", "Exploration feels better when the world rewards curiosity."),
-        ("KEEP IT IN PERSPECTIVE", "Separate confirmed information from fan theories."),
-        ("YOUR TURN", "What would you like to see? Comment below."),
+        ("STOP SCROLLING", "This GTA detail deserves a closer look."),
+        ("THE BIG QUESTION", topic["title"]),
+        ("LOOK AT THE WORLD", "A believable world is built from tiny moments."),
+        ("NOT JUST A BIG MAP", "Scale means little without meaningful details."),
+        ("EVERY STREET COUNTS", "Locations should feel distinct and memorable."),
+        ("THE LITTLE THINGS", "Ambient life can make exploration feel real."),
+        ("PLAYER CHOICE", "Freedom makes every player's story different."),
+        ("SURPRISE THE PLAYER", "Unexpected discoveries keep curiosity alive."),
+        ("KEEP IT REAL", "Separate official facts from fan theories."),
+        ("THE REAL STANDARD", "World-building should feel intentional."),
+        ("YOUR TAKE?", "What would make this world feel alive?"),
+        ("FOLLOW PIXELVICE", "More original gaming breakdowns. No filler."),
     ]
     with tempfile.TemporaryDirectory() as td:
         paths = []
@@ -101,31 +133,36 @@ def render(topic, script, audio_path):
             p = Path(td) / f"scene_{i:02d}.png"
             make_scene(p, head, sub, i, len(beats))
             paths.append(p)
-        # Create a vertical slideshow with subtle zoom motion.
         inputs = []
         for p in paths:
             inputs += ["-loop", "1", "-framerate", "1", "-t", "1", "-i", str(p)]
         filters = []
         labels = []
+        frames = int(SCENE_SECONDS * FPS)
         for i in range(len(paths)):
+            # Faster push-in on alternating shots; vibrant editorial grade and crisp detail.
+            z = "1.0+0.00075*on" if i % 2 == 0 else "1.0+0.00105*on"
             filters.append(
-                f"[{i}:v]scale=1188:2112,zoompan=z='min(zoom+0.0008,1.06)':"
-                f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=175:s=1080x1920:fps=25,"
-                f"setsar=1,format=yuv420p[v{i}]"
+                f"[{i}:v]scale=1188:2112,zoompan=z='{z}':"
+                f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps={FPS},"
+                "setsar=1,eq=contrast=1.13:saturation=1.38:gamma=0.98,"
+                "unsharp=5:5:0.65:3:3:0.25,vignette=PI/5,format=yuv420p"
+                f"[v{i}]"
             )
             labels.append(f"[v{i}]")
         filters.append("".join(labels) + f"concat=n={len(paths)}:v=1:a=0[vout]")
         cmd = ["ffmpeg", "-y", *inputs, "-i", str(audio_path),
                "-filter_complex", ";".join(filters),
                "-map", "[vout]", "-map", f"{len(paths)}:a",
+               "-af", "highpass=f=80,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,alimiter=limit=0.92",
                "-t", "42", "-c:v", "libx264", "-preset", "veryfast",
-               "-crf", "22", "-c:a", "aac", "-b:a", "160k",
+               "-crf", "20", "-c:a", "aac", "-b:a", "192k",
                "-shortest", "-movflags", "+faststart", str(OUT / "pixelvice_short.mp4")]
         run(cmd)
     (OUT / "script.txt").write_text(script, encoding="utf-8")
     (OUT / "metadata.json").write_text(json.dumps({
         "title": topic["title"] + " | GTA Discussion #Shorts",
-        "description": "Original gaming commentary. Speculation is labelled; check official sources for confirmed game information.\n\n#GTA6 #Gaming #Shorts",
+        "description": "Fast, original gaming commentary. Fan discussion is clearly labelled; check official Rockstar sources for confirmed game information. Visuals are original motion graphics, not GTA gameplay footage.\n\n#GTA6 #Gaming #Shorts",
         "tags": ["GTA6", "GTA", "Gaming", "RockstarGames", "Shorts"],
         "privacy": PUBLISH_MODE
     }, indent=2), encoding="utf-8")
@@ -151,16 +188,10 @@ def upload_video():
     youtube = build("youtube", "v3", credentials=creds)
     meta = json.loads((OUT / "metadata.json").read_text(encoding="utf-8"))
     body = {
-        "snippet": {
-            "title": meta["title"][:100],
-            "description": meta["description"],
-            "tags": meta["tags"],
-            "categoryId": "20"
-        },
-        "status": {
-            "privacyStatus": "public" if PUBLISH_MODE == "public" else "private",
-            "selfDeclaredMadeForKids": False
-        }
+        "snippet": {"title": meta["title"][:100], "description": meta["description"],
+                    "tags": meta["tags"], "categoryId": "20"},
+        "status": {"privacyStatus": "public" if PUBLISH_MODE == "public" else "private",
+                   "selfDeclaredMadeForKids": False}
     }
     media = MediaFileUpload(str(OUT / "pixelvice_short.mp4"), mimetype="video/mp4", resumable=True)
     result = youtube.videos().insert(part="snippet,status", body=body, media_body=media).execute()
