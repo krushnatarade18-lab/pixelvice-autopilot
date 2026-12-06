@@ -40,6 +40,12 @@ This is an editorial starter list, not a claim that these are the definitive glo
 - The workflow saves `discovered_streams.json`, `ranked_candidates.json`, and `moments_review_queue.json` as artifacts. Candidates are ranked using view velocity (40%), engagement rate (30%), comments per 1,000 views (20%), and freshness (10%). This is a video-level screening score, not proof of an exact standout timestamp.
 - You must review candidate videos and confirm clip reuse rights before supplying footage to the editor. A human editor must identify exact in/out timecodes, verify the signed agreement covers the source and intended use, and approve the moment. No timestamp or clip is auto-approved.
 
+## Automatic audio-energy moment suggestions (new)
+- The discovery workflow now also runs `src/analyze_authorized_clips.py` against local media that already passes the manifest permission checks.
+- It scans only the manifest-approved time range and ranks short windows by audio energy, then saves `output/audio_moment_candidates.json` as part of the workflow artifact.
+- These are candidate timestamps for listening/review, not automatic humour detection: loud audio can be cheering, noise, or something unrelated. Nothing is labelled funny or approved without editorial review.
+- The creator watchlist now defaults every third-party creator's reuse permission to `unknown`; being watched or discovered never implies permission.
+
 ## Add an editor-reviewed moment
 1. Add a short vertical or landscape source clip to `assets/stream_moments/`.
 2. Add its path and rights details to `assets/stream_moments/manifest.json`, using `manifest.example.json`.
