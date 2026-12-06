@@ -1,0 +1,32 @@
+name: Discover Stream Moments
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 */6 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Discover public livestreams
+        run: python src/discover_streams.py
+      - name: Save candidate list
+        uses: actions/upload-artifact@v4
+        with:
+          name: discovered-stream-candidates
+          path: output/discovered_streams.json
+          if-no-files-found: error
+          retention-days: 7
