@@ -1,0 +1,127 @@
+"""Find high-energy review windows inside explicitly authorized local clips.
+
+Audio energy is only a review signal; it cannot determine whether a moment is funny.
+No network downloads are performed and no candidate is auto-approved.
+"""
+import json
+import math
+import struct
+import subprocess
+import tempfile
+import wave
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "output" / "audio_moment_candidates.json"
+MANIFESTS = [
+    ROOT / "assets" / "stream_moments" / "manifest.json",
+    ROOT / "assets" / "gameplay" / "manifest.json",
+]
+SAMPLE_RATE = 8000
+WINDOW_SECONDS = 2.0
+HOP_SECONDS = 1.0
+
+
+def authorized_entries():
+    manifest_path = next((p for p in MANIFESTS if p.exists()), None)
+    if not manifest_path:
+        return []
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    required = {"editing", "commentary", "monetized_youtube"}
+    result = []
+    for item in data.get("clips", []):
+        if item.get("permission_confirmed") is not True or item.get("permission_scope_checked") is not True:
+            continue
+        if not item.get("source") or not item.get("license"):
+            continue
+        if not required.issubset(set(item.get("permitted_uses", []))) or "YouTube" not in item.get("platforms", []):
+            continue
+        rel = Path(item.get("file", ""))
+        if rel.is_absolute() or ".." in rel.parts:
+            continue
+        path = (ROOT / rel).resolve()
+        if not path.is_relative_to(ROOT) or not path.is_file() or path.suffix.lower() not in {".mp4", ".mov", ".mkv", ".webm"}:
+            continue
+        try:
+            start, end = float(item["clip_start_seconds"]), float(item["clip_end_seconds"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if start < 0 or end <= start:
+            continue
+        result.append({**item, "_path": path, "_start": start, "_end": end})
+    return result
+
+
+def _rms_samples(samples):
+    if not samples:
+        return 0.0
+    return math.sqrt(sum(float(x) * x for x in samples) / len(samples))
+
+
+def analyze_clip(entry, top_n=8):
+    command = [
+        "ffmpeg", "-v", "error", "-ss", str(entry["_start"]),
+        "-t", str(entry["_end"] - entry["_start"]), "-i", str(entry["_path"]),
+        "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-"
+    ]
+    proc = subprocess.run(command, check=True, capture_output=True)
+    raw = proc.stdout
+    usable = len(raw) - (len(raw) % 2)
+    samples = struct.unpack("<" + "h" * (usable // 2), raw[:usable])
+    window = int(WINDOW_SECONDS * SAMPLE_RATE)
+    hop = int(HOP_SECONDS * SAMPLE_RATE)
+    rows = []
+    for offset in range(0, max(0, len(samples) - window + 1), hop):
+        rms = _rms_samples(samples[offset:offset + window])
+        dbfs = 20 * math.log10(max(rms / 32768.0, 1e-8))
+        rows.append({
+            "start_seconds": round(entry["_start"] + offset / SAMPLE_RATE, 2),
+            "end_seconds": round(entry["_start"] + (offset + window) / SAMPLE_RATE, 2),
+            "audio_energy_dbfs": round(dbfs, 2),
+        })
+    rows.sort(key=lambda row: row["audio_energy_dbfs"], reverse=True)
+    selected = []
+    for row in rows:
+        if all(abs(row["start_seconds"] - prior["start_seconds"]) >= WINDOW_SECONDS for prior in selected):
+            selected.append(row)
+        if len(selected) >= top_n:
+            break
+    return selected
+
+
+def main():
+    candidates = []
+    for entry in authorized_entries():
+        try:
+            windows = analyze_clip(entry)
+        except (subprocess.CalledProcessError, OSError) as exc:
+            print(f"Could not analyze {entry['_path'].name}: {exc}")
+            continue
+        for rank, window in enumerate(windows, 1):
+            candidates.append({
+                "source_file": str(entry["_path"].relative_to(ROOT)),
+                "source": entry.get("source", ""),
+                "creator_name": entry.get("creator_name", ""),
+                "agreement_reference": entry.get("agreement_reference", ""),
+                "permission_status": "MANIFEST_PERMISSION_SCOPE_CONFIRMED",
+                "permission_scope_checked": True,
+                "candidate_rank_for_source": rank,
+                **window,
+                "candidate_signal": "HIGH_AUDIO_ENERGY_REVIEW_ONLY",
+                "moment_type": "UNCLASSIFIED",
+                "funny_moment_confirmed": False,
+                "editor_approved": False,
+                "review_note": "Listen and inspect the video. Loud audio is not proof that the moment is funny or suitable."
+            })
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(json.dumps({
+        "candidate_count": len(candidates),
+        "method": "RMS audio-energy peaks in 2-second windows, 1-second hop, from permission-checked local media only.",
+        "limitations": "This does not identify humour, transcribe speech, infer context, or grant reuse rights. Human review remains mandatory.",
+        "candidates": candidates
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Wrote {len(candidates)} review candidates to {OUT}")
+
+
+if __name__ == "__main__":
+    main()
