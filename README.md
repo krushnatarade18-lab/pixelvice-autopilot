@@ -36,7 +36,7 @@ This is an editorial starter list, not a claim that these are the definitive glo
 ## Livestream discovery (new)
 - `src/discover_streams.py` searches public YouTube live streams for the configured keywords and any enabled creator channels.
 - The configured starter watchlist contains ten international gaming creators; handles are resolved to channel IDs automatically. Edit `creators.json` to enable or disable creators and adjust game/moment search terms.
-- Add the GitHub Actions secret `YOUTUBE_DATA_API_KEY`, then run **Actions → Discover Stream Moments → Run workflow**. It runs once daily (13:00 UTC) once configured.
+- Add the GitHub Actions secret `YOUTUBE_DATA_API_KEY`, then run **Actions → Discover Stream Moments → Run workflow**. It also runs on pushes to `main` and once daily (13:00 UTC) once configured.
 - The workflow saves `discovered_streams.json`, `ranked_candidates.json`, and `moments_review_queue.json` as artifacts. Candidates are ranked using view velocity (40%), engagement rate (30%), comments per 1,000 views (20%), and freshness (10%). This is a video-level screening score, not proof of an exact standout timestamp.
 - You must review candidate videos and confirm clip reuse rights before supplying footage to the editor. A human editor must identify exact in/out timecodes, verify the signed agreement covers the source and intended use, and approve the moment. No timestamp or clip is auto-approved.
 
