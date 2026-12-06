@@ -49,6 +49,39 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(uses_gameplay(24, 24, True))
         self.assertFalse(uses_gameplay(5, 24, False))
 
+    def test_stream_moment_script_explains_context_and_reaction(self):
+        topic = {
+            "title": "The unexpected live reaction",
+            "moment_type": "funny_live_reaction",
+            "creator_name": "ExampleStreamer",
+            "setup": "The streamer was trying a difficult challenge.",
+            "what_happened": "An unexpected twist changed the round.",
+            "why_it_landed": "The timing and genuine reaction surprised viewers."
+        }
+        script = build_script(topic)
+        self.assertIn("ExampleStreamer", script)
+        self.assertIn("context", script.lower())
+        self.assertIn("reaction", script.lower())
+
+    def test_authorized_stream_manifest_is_supported(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stream_dir = root / "assets" / "stream_moments"
+            stream_dir.mkdir(parents=True)
+            clip = stream_dir / "approved.mp4"
+            clip.write_bytes(b"test")
+            (stream_dir / "manifest.json").write_text(json.dumps({
+                "clips": [{
+                    "file": "assets/stream_moments/approved.mp4",
+                    "source": "creator source",
+                    "license": "written permission",
+                    "permission_confirmed": True
+                }]
+            }), encoding="utf-8")
+            with patch("src.pipeline.ROOT", root):
+                clips = get_licensed_gameplay_clips()
+            self.assertEqual([p.name for p in clips], ["approved.mp4"])
+
     def test_only_permission_confirmed_manifest_clips_are_used(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
