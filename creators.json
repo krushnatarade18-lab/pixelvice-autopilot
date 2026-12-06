@@ -1,10 +1,122 @@
 {
-  "channels": [],
+  "channels": [
+    {
+      "name": "IShowSpeed",
+      "handle": "@IShowSpeed",
+      "games": [
+        "GTA 6",
+        "variety gaming"
+      ],
+      "enabled": true,
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
+    },
+    {
+      "name": "TheBurntPeanut",
+      "handle": "@TheBurntPeanut",
+      "games": [
+        "ARC Raiders",
+        "Rust",
+        "survival games"
+      ],
+      "enabled": true,
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
+    },
+    {
+      "name": "Jynxzi",
+      "handle": "@Jynxzi",
+      "games": [
+        "Rainbow Six Siege",
+        "variety gaming"
+      ],
+      "enabled": true,
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
+    },
+    {
+      "name": "Typical Gamer",
+      "handle": "@TypicalGamer",
+      "games": [
+        "Fortnite",
+        "GTA 6"
+      ],
+      "enabled": true,
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
+    },
+    {
+      "name": "Kai Cenat",
+      "handle": "@KaiCenatLive",
+      "games": [
+        "variety gaming"
+      ],
+      "enabled": true,
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
+    },
+    {
+      "name": "Ninja",
+      "handle": "@Ninja",
+      "games": [
+        "Fortnite",
+        "variety gaming"
+      ],
+      "enabled": true,
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
+    },
+    {
+      "name": "Shroud",
+      "handle": "@shroud",
+      "games": [
+        "FPS",
+        "survival games"
+      ],
+      "enabled": true,
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
+    },
+    {
+      "name": "CaseOh",
+      "handle": "@caseoh_",
+      "games": [
+        "variety gaming"
+      ],
+      "enabled": true,
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
+    },
+    {
+      "name": "SypherPK",
+      "handle": "@SypherPK",
+      "games": [
+        "Fortnite",
+        "variety gaming"
+      ],
+      "enabled": true,
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
+    },
+    {
+      "name": "Gaules",
+      "handle": "@Gaules",
+      "games": [
+        "Counter-Strike",
+        "esports"
+      ],
+      "enabled": true,
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
+    }
+  ],
   "search_terms": [
-    "GTA 6 funny livestream moment",
-    "GTA 6 streamer reaction",
-    "gaming livestream funny moment",
+    "GTA 6 funny livestream reaction",
+    "GTA 6 streamer live reaction",
+    "gaming livestream funniest moment",
     "gaming streamer unexpected reaction",
+    "gaming livestream clutch play reaction",
+    "gaming streamer hilarious fail",
     "gaming livestream serious discussion"
   ],
   "max_results_per_search": 10
