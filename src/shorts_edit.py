@@ -1,0 +1,213 @@
+import math
+import random
+import struct
+import subprocess
+import tempfile
+import wave
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+W, H, FPS = 1080, 1920, 25
+
+
+def _run(cmd):
+    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def _font(size, bold=True):
+    paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    ]
+    for path in paths:
+        if Path(path).exists():
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
+
+
+def _fit_lines(draw, text, font, max_width, max_lines=3):
+    words, lines, line = str(text).split(), [], ""
+    for word in words:
+        candidate = (line + " " + word).strip()
+        if draw.textbbox((0, 0), candidate, font=font)[2] <= max_width:
+            line = candidate
+        else:
+            if line:
+                lines.append(line)
+            line = word
+    if line:
+        lines.append(line)
+    return lines[:max_lines]
+
+
+def _make_visual(path, headline, caption, index, total, footage=False):
+    accent = [(0, 225, 255), (255, 65, 170), (255, 190, 45), (115, 255, 145)][(index - 1) % 4]
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0) if footage else (7, 10, 28, 255))
+    d = ImageDraw.Draw(img)
+
+    if not footage:
+        base = Image.new("RGB", (W, H))
+        px = base.load()
+        top, bottom = (5, 10, 32), (34, 8, 58)
+        for y in range(H):
+            t = y / max(1, H - 1)
+            pulse = int(8 * (1 + math.sin(t * 9 + index)))
+            color = tuple(min(255, int(top[c] * (1-t) + bottom[c] * t + (pulse if c == 2 else pulse // 4))) for c in range(3))
+            for x in range(W):
+                px[x, y] = color
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow)
+        gd.ellipse((-330, 170 + index * 9, 650, 1180), fill=(*accent, 62))
+        gd.ellipse((480, 850, 1420, 1900), fill=(255, 35, 155, 48))
+        for k in range(9):
+            y = 150 + k * 205
+            gd.line((0, y + 260, W, y - 130), fill=(*accent, 30), width=8)
+        glow = glow.filter(ImageFilter.GaussianBlur(100))
+        img = Image.alpha_composite(base.convert("RGBA"), glow)
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle((46, 112, 1034, 1808), radius=52, outline=(*accent, 220), width=5)
+        d.text((86, 190), "PIXELVICE  /  GTA DAILY", font=_font(31), fill=(220, 245, 255, 255))
+        d.text((86, 265), f"EDIT {index:02d} / {total:02d}", font=_font(26), fill=(*accent, 255))
+        title_font, body_font = _font(82), _font(42)
+        y = 600
+        for line in _fit_lines(d, headline.upper(), title_font, 880, 4):
+            d.text((78, y), line, font=title_font, fill=(255, 255, 255, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
+            y += 112
+        y += 38
+        for line in _fit_lines(d, caption, body_font, 880, 4):
+            d.text((88, y), line, font=body_font, fill=(218, 232, 248, 255), stroke_width=1, stroke_fill=(0, 0, 0, 180))
+            y += 61
+        d.rounded_rectangle((88, 1600, 992, 1620), radius=10, fill=(50, 58, 86, 255))
+        d.rounded_rectangle((88, 1600, 88 + int(904 * index / total), 1620), radius=10, fill=(*accent, 255))
+        d.text((88, 1680), "PIXELVICE  •  ORIGINAL GTA COMMENTARY", font=_font(25), fill=(218, 230, 245, 255))
+    else:
+        # Transparent editorial HUD over permission-approved gameplay.
+        d.rounded_rectangle((42, 110, 1038, 275), radius=34, fill=(5, 8, 20, 190), outline=(*accent, 230), width=4)
+        d.text((78, 137), f"PIXELVICE  /  {index:02d}", font=_font(26), fill=(*accent, 255))
+        for j, line in enumerate(_fit_lines(d, headline.upper(), _font(54), 900, 2)):
+            d.text((78, 177 + j * 61), line, font=_font(54), fill=(255, 255, 255, 255), stroke_width=3, stroke_fill=(0, 0, 0, 255))
+        d.rounded_rectangle((44, 1480, 1036, 1785), radius=32, fill=(4, 7, 18, 205), outline=(*accent, 190), width=3)
+        for j, line in enumerate(_fit_lines(d, caption, _font(43), 890, 3)):
+            d.text((82, 1530 + j * 58), line, font=_font(43), fill=(245, 248, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255))
+        d.rounded_rectangle((82, 1730, 998, 1745), radius=8, fill=(70, 75, 95, 220))
+        d.rounded_rectangle((82, 1730, 82 + int(916 * index / total), 1745), radius=8, fill=(*accent, 255))
+
+    img.save(path)
+
+
+def _make_original_audio_bed(path, duration):
+    # Synthesised original low-volume pulse, transition swishes and impact hits.
+    sample_rate = 22050
+    frames = max(1, int(sample_rate * duration))
+    rng = random.Random(4107)
+    samples = []
+    for n in range(frames):
+        t = n / sample_rate
+        bed = 0.035 * math.sin(2 * math.pi * 55 * t) + 0.018 * math.sin(2 * math.pi * 82.4 * t)
+        beat_phase = t % 0.5
+        bed += 0.012 * math.sin(2 * math.pi * 110 * t) * max(0.0, 1.0 - beat_phase / 0.16)
+        swish_phase = t % 2.5
+        swish = 0.0
+        if swish_phase < 0.28:
+            env = math.sin(math.pi * swish_phase / 0.28) ** 2
+            swish = (rng.random() * 2 - 1) * 0.10 * env
+        impact_phase = t % 5.0
+        impact = 0.0
+        if impact_phase < 0.18:
+            impact = 0.12 * math.sin(2 * math.pi * 62 * impact_phase) * math.exp(-impact_phase * 22)
+        value = max(-0.35, min(0.35, bed + swish + impact))
+        samples.append(struct.pack("<h", int(value * 32767)))
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(b"".join(samples))
+
+
+def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root):
+    # 24 editorial beats: a visual change about every 2.5 seconds.
+    title = topic["title"].strip()
+    angle = topic["angle"].strip()
+    beats = [
+        ("WAIT—WHAT?", title),
+        ("LOOK AT THIS", "One detail can change the whole conversation."),
+        ("HERE'S THE SETUP", angle),
+        ("ZOOM IN", "The small choices are what players remember."),
+        ("THE BIG QUESTION", "Does a huge map automatically make a better game?"),
+        ("NOT EVEN CLOSE", "Scale matters only when the world feels alive."),
+        ("WATCH THE DETAILS", "Lighting, sound, movement, and atmosphere all matter."),
+        ("THINK ABOUT IT", "A believable world makes exploration feel rewarding."),
+        ("THE REAL TEST", "Do the streets feel different from one another?"),
+        ("MORE THAN GRAPHICS", "Good design gives every location a purpose."),
+        ("PLAYER FREEDOM", "Choices make each player's experience personal."),
+        ("UNEXPECTED MOMENTS", "Surprises keep people exploring."),
+        ("KEEP THIS CLEAR", "Fan theories are not confirmed features."),
+        ("CHECK THE SOURCE", "Use official announcements for confirmed information."),
+        ("WHAT MATTERS MOST?", "Immersion comes from many details working together."),
+        ("THE LITTLE THINGS", "Ambient life can make a world feel convincing."),
+        ("NO EMPTY HYPE", "Judge the game by what is actually shown."),
+        ("THE TAKEAWAY", "World-building is more than map size."),
+        ("YOUR TURN", "Which detail matters most to you?"),
+        ("DROP YOUR TAKE", "Share your opinion in the comments."),
+        ("FOLLOW PIXELVICE", "Daily original GTA discussions."),
+        ("MORE TOMORROW", "Fresh gaming breakdowns, without filler."),
+        ("PIXELVICE", "Fast edits. Clear commentary. Daily GTA."),
+        ("SEE YOU NEXT TIME", "Follow for the next breakdown."),
+    ]
+
+    duration_probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
+        check=True, capture_output=True, text=True
+    )
+    duration = min(60.0, max(45.0, float(duration_probe.stdout.strip())))
+    scene_duration = duration / len(beats)
+    segment_paths = []
+
+    for index, (headline, caption) in enumerate(beats, 1):
+        use_footage = bool(gameplay_clips) and index % 2 == 0
+        visual = Path(temp_root) / f"beat_{index:02d}.png"
+        _make_visual(visual, headline, caption, index, len(beats), footage=use_footage)
+        segment = Path(temp_root) / f"segment_{index:02d}.mp4"
+        frames = max(1, round(scene_duration * FPS))
+        if use_footage:
+            clip = gameplay_clips[((index // 2) - 1) % len(gameplay_clips)]
+            seek = ((index // 2) * 3) % 19
+            cmd = [
+                "ffmpeg", "-y", "-stream_loop", "-1", "-ss", str(seek), "-i", str(clip),
+                "-loop", "1", "-framerate", str(FPS), "-i", str(visual), "-t", f"{scene_duration:.3f}",
+                "-filter_complex",
+                f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps={FPS},"
+                f"zoompan=z='min(zoom+0.00055,1.035)':d=1:s=1080x1920:fps={FPS},"
+                "eq=contrast=1.12:saturation=1.28:gamma=0.98,unsharp=5:5:0.55,setsar=1[base];"
+                "[base][1:v]overlay=0:0:shortest=1,format=yuv420p[v]",
+                "-map", "[v]", "-an", "-r", str(FPS), "-t", f"{scene_duration:.3f}",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", str(segment)
+            ]
+        else:
+            cmd = [
+                "ffmpeg", "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(visual),
+                "-t", f"{scene_duration:.3f}", "-vf",
+                f"scale=1188:2112,zoompan=z='min(zoom+0.0007,1.055)':d=1:s=1080x1920:fps={FPS},"
+                "eq=contrast=1.14:saturation=1.36:gamma=0.98,unsharp=5:5:0.6,setsar=1,format=yuv420p",
+                "-an", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", str(segment)
+            ]
+        _run(cmd)
+        segment_paths.append(segment)
+
+    concat_list = Path(temp_root) / "concat.txt"
+    concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in segment_paths), encoding="utf-8")
+    silent_video = Path(temp_root) / "silent.mp4"
+    _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(silent_video)])
+
+    bed = Path(temp_root) / "original_sfx_bed.wav"
+    _make_original_audio_bed(bed, duration)
+    _run([
+        "ffmpeg", "-y", "-i", str(silent_video), "-i", str(audio_path), "-i", str(bed),
+        "-filter_complex",
+        "[1:a]highpass=f=75,acompressor=threshold=-19dB:ratio=2.8:attack=12:release=150,volume=1.0[voice];"
+        "[2:a]volume=0.65[fx];[voice][fx]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.94[a]",
+        "-map", "0:v", "-map", "[a]", "-t", f"{duration:.3f}",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output_path)
+    ])
+    return duration
