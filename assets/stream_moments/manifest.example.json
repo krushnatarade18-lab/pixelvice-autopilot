@@ -2,23 +2,18 @@
   "clips": [
     {
       "file": "assets/stream_moments/your-approved-clip.mp4",
-      "source": "Original creator URL or 'my own recording'",
-      "license": "Written permission for editing and monetized YouTube use",
+      "source": "Original creator URL or creator-supplied file reference",
+      "license": "Written permission for the exact editing and monetized YouTube use",
       "permission_confirmed": false,
+      "permission_scope_checked": false,
       "creator_name": "Creator name",
       "agreement_reference": "PRIVATE-AGREEMENT-REF-001",
-      "permitted_uses": [
-        "editing",
-        "commentary",
-        "cropping",
-        "captions",
-        "monetized_youtube"
-      ],
-      "platforms": [
-        "YouTube"
-      ],
+      "permitted_uses": ["editing", "commentary", "cropping", "captions", "monetized_youtube"],
+      "platforms": ["YouTube"],
+      "clip_start_seconds": 0,
+      "clip_end_seconds": 15,
       "territory": "Worldwide",
-      "expires_on": "YYYY-MM-DD or null",
+      "expires_on": null,
       "attribution_required": true,
       "attribution_text": "Creator-approved attribution wording",
       "reviewed_by": "Editor",
