@@ -49,6 +49,18 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(uses_gameplay(24, 24, True))
         self.assertFalse(uses_gameplay(5, 24, False))
 
+    def test_auto_detected_candidate_script_does_not_claim_funny(self):
+        topic = {
+            "title": "A standout live moment",
+            "creator_name": "ExampleCreator",
+            "auto_detected_candidate": True,
+            "candidate_audio_energy_dbfs": -8.5
+        }
+        script = build_script(topic)
+        self.assertIn("audio", script.lower())
+        self.assertIn("cannot tell the whole story", script.lower())
+        self.assertIn("not a claim that the moment is funny", script.lower())
+
     def test_stream_moment_script_explains_context_and_reaction(self):
         topic = {
             "title": "The unexpected live reaction",
