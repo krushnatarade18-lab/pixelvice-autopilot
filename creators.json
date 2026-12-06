@@ -9,7 +9,10 @@
       ],
       "enabled": true,
       "reuse_permission": "unknown",
-      "permission_evidence": ""
+      "permission_evidence": "",
+      "channel_url": "https://www.youtube.com/@IShowSpeed",
+      "live_monitoring_enabled": true,
+      "notification_mode": "AUTOMATED_API_POLLING"
     },
     {
       "name": "TheBurntPeanut",
@@ -21,7 +24,10 @@
       ],
       "enabled": true,
       "reuse_permission": "unknown",
-      "permission_evidence": ""
+      "permission_evidence": "",
+      "channel_url": "https://www.youtube.com/@TheBurntPeanut",
+      "live_monitoring_enabled": true,
+      "notification_mode": "AUTOMATED_API_POLLING"
     },
     {
       "name": "Jynxzi",
@@ -32,7 +38,10 @@
       ],
       "enabled": true,
       "reuse_permission": "unknown",
-      "permission_evidence": ""
+      "permission_evidence": "",
+      "channel_url": "https://www.youtube.com/@Jynxzi",
+      "live_monitoring_enabled": true,
+      "notification_mode": "AUTOMATED_API_POLLING"
     },
     {
       "name": "Typical Gamer",
@@ -43,7 +52,10 @@
       ],
       "enabled": true,
       "reuse_permission": "unknown",
-      "permission_evidence": ""
+      "permission_evidence": "",
+      "channel_url": "https://www.youtube.com/@TypicalGamer",
+      "live_monitoring_enabled": true,
+      "notification_mode": "AUTOMATED_API_POLLING"
     },
     {
       "name": "Kai Cenat",
@@ -53,7 +65,10 @@
       ],
       "enabled": true,
       "reuse_permission": "unknown",
-      "permission_evidence": ""
+      "permission_evidence": "",
+      "channel_url": "https://www.youtube.com/@KaiCenatLive",
+      "live_monitoring_enabled": true,
+      "notification_mode": "AUTOMATED_API_POLLING"
     },
     {
       "name": "Ninja",
@@ -64,7 +79,10 @@
       ],
       "enabled": true,
       "reuse_permission": "unknown",
-      "permission_evidence": ""
+      "permission_evidence": "",
+      "channel_url": "https://www.youtube.com/@Ninja",
+      "live_monitoring_enabled": true,
+      "notification_mode": "AUTOMATED_API_POLLING"
     },
     {
       "name": "Shroud",
@@ -75,7 +93,10 @@
       ],
       "enabled": true,
       "reuse_permission": "unknown",
-      "permission_evidence": ""
+      "permission_evidence": "",
+      "channel_url": "https://www.youtube.com/@shroud",
+      "live_monitoring_enabled": true,
+      "notification_mode": "AUTOMATED_API_POLLING"
     },
     {
       "name": "CaseOh",
@@ -85,7 +106,10 @@
       ],
       "enabled": true,
       "reuse_permission": "unknown",
-      "permission_evidence": ""
+      "permission_evidence": "",
+      "channel_url": "https://www.youtube.com/@caseoh_",
+      "live_monitoring_enabled": true,
+      "notification_mode": "AUTOMATED_API_POLLING"
     },
     {
       "name": "SypherPK",
@@ -96,7 +120,10 @@
       ],
       "enabled": true,
       "reuse_permission": "unknown",
-      "permission_evidence": ""
+      "permission_evidence": "",
+      "channel_url": "https://www.youtube.com/@SypherPK",
+      "live_monitoring_enabled": true,
+      "notification_mode": "AUTOMATED_API_POLLING"
     },
     {
       "name": "Gaules",
@@ -107,7 +134,10 @@
       ],
       "enabled": true,
       "reuse_permission": "unknown",
-      "permission_evidence": ""
+      "permission_evidence": "",
+      "channel_url": "https://www.youtube.com/@Gaules",
+      "live_monitoring_enabled": true,
+      "notification_mode": "AUTOMATED_API_POLLING"
     }
   ],
   "search_terms": [
