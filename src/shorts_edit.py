@@ -211,13 +211,22 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         segment = Path(temp_root) / f"segment_{index:02d}.mp4"
         frames = max(1, round(scene_duration * FPS))
         if use_footage:
-            clip = gameplay_clips[((index // 2) - 1) % len(gameplay_clips)]
-            seek = ((index // 2) * 3) % 19
+            # Spread each approved source window across its assigned beats; never seek
+            # to arbitrary offsets or loop footage beyond the editor-approved in/out points.
+            clip_index = ((index // 2) - 1) % len(gameplay_clips)
+            clip = gameplay_clips[clip_index]
+            source_window = clip["end_seconds"] - clip["start_seconds"]
+            if source_window <= 0:
+                raise ValueError("Approved clip has an invalid source time range.")
+            source_seek = clip["start_seconds"]
+            source_duration = min(scene_duration, source_window)
             cmd = [
-                "ffmpeg", "-y", "-stream_loop", "-1", "-ss", str(seek), "-i", str(clip),
+                "ffmpeg", "-y", "-ss", f"{source_seek:.3f}", "-t", f"{source_duration:.3f}",
+                "-i", str(clip["path"]),
                 "-loop", "1", "-framerate", str(FPS), "-i", str(visual), "-t", f"{scene_duration:.3f}",
                 "-filter_complex",
                 f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps={FPS},"
+                f"tpad=stop_mode=clone:stop_duration={max(0.0, scene_duration-source_duration):.3f},"
                 f"zoompan=z='min(zoom+0.00055,1.035)':d=1:s=1080x1920:fps={FPS},"
                 "eq=contrast=1.12:saturation=1.28:gamma=0.98,unsharp=5:5:0.55,setsar=1[base];"
                 "[base][1:v]overlay=0:0:shortest=1,format=yuv420p[v]",
