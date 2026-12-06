@@ -8,8 +8,8 @@
         "variety gaming"
       ],
       "enabled": true,
-      "reuse_permission": "approved_by_owner",
-      "permission_evidence": "signed_agreement_reported_by_channel_owner; agreement copy retained outside repository"
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
     },
     {
       "name": "TheBurntPeanut",
@@ -20,8 +20,8 @@
         "survival games"
       ],
       "enabled": true,
-      "reuse_permission": "approved_by_owner",
-      "permission_evidence": "signed_agreement_reported_by_channel_owner; agreement copy retained outside repository"
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
     },
     {
       "name": "Jynxzi",
@@ -31,8 +31,8 @@
         "variety gaming"
       ],
       "enabled": true,
-      "reuse_permission": "approved_by_owner",
-      "permission_evidence": "signed_agreement_reported_by_channel_owner; agreement copy retained outside repository"
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
     },
     {
       "name": "Typical Gamer",
@@ -42,8 +42,8 @@
         "GTA 6"
       ],
       "enabled": true,
-      "reuse_permission": "approved_by_owner",
-      "permission_evidence": "signed_agreement_reported_by_channel_owner; agreement copy retained outside repository"
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
     },
     {
       "name": "Kai Cenat",
@@ -52,8 +52,8 @@
         "variety gaming"
       ],
       "enabled": true,
-      "reuse_permission": "approved_by_owner",
-      "permission_evidence": "signed_agreement_reported_by_channel_owner; agreement copy retained outside repository"
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
     },
     {
       "name": "Ninja",
@@ -63,8 +63,8 @@
         "variety gaming"
       ],
       "enabled": true,
-      "reuse_permission": "approved_by_owner",
-      "permission_evidence": "signed_agreement_reported_by_channel_owner; agreement copy retained outside repository"
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
     },
     {
       "name": "Shroud",
@@ -74,8 +74,8 @@
         "survival games"
       ],
       "enabled": true,
-      "reuse_permission": "approved_by_owner",
-      "permission_evidence": "signed_agreement_reported_by_channel_owner; agreement copy retained outside repository"
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
     },
     {
       "name": "CaseOh",
@@ -84,8 +84,8 @@
         "variety gaming"
       ],
       "enabled": true,
-      "reuse_permission": "approved_by_owner",
-      "permission_evidence": "signed_agreement_reported_by_channel_owner; agreement copy retained outside repository"
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
     },
     {
       "name": "SypherPK",
@@ -95,8 +95,8 @@
         "variety gaming"
       ],
       "enabled": true,
-      "reuse_permission": "approved_by_owner",
-      "permission_evidence": "signed_agreement_reported_by_channel_owner; agreement copy retained outside repository"
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
     },
     {
       "name": "Gaules",
@@ -106,8 +106,8 @@
         "esports"
       ],
       "enabled": true,
-      "reuse_permission": "approved_by_owner",
-      "permission_evidence": "signed_agreement_reported_by_channel_owner; agreement copy retained outside repository"
+      "reuse_permission": "unknown",
+      "permission_evidence": ""
     }
   ],
   "search_terms": [
