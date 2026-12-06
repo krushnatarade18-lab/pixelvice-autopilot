@@ -104,7 +104,7 @@ def render(topic, script, audio_path):
         # Create a vertical slideshow with subtle zoom motion.
         inputs = []
         for p in paths:
-            inputs += ["-loop", "1", "-t", "7", "-i", str(p)]
+            inputs += ["-loop", "1", "-framerate", "1", "-t", "1", "-i", str(p)]
         filters = []
         labels = []
         for i in range(len(paths)):
