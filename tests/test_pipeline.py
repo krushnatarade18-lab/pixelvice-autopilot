@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.pipeline import build_script, choose_topic, get_licensed_gameplay_clips
+from src.shorts_edit import _make_original_audio_bed, _make_visual
 
 
 class PipelineTests(unittest.TestCase):
@@ -25,6 +26,21 @@ class PipelineTests(unittest.TestCase):
         topic = choose_topic()
         self.assertTrue(topic["title"])
         self.assertTrue(topic["angle"])
+
+    def test_original_audio_bed_is_created(self):
+        with tempfile.TemporaryDirectory() as td:
+            audio = Path(td) / "bed.wav"
+            _make_original_audio_bed(audio, 1.0)
+            self.assertTrue(audio.exists())
+            self.assertGreater(audio.stat().st_size, 1000)
+
+    def test_motion_graphic_scene_is_vertical(self):
+        with tempfile.TemporaryDirectory() as td:
+            image = Path(td) / "scene.png"
+            _make_visual(image, "A GTA detail", "Original discussion", 1, 24, footage=False)
+            from PIL import Image
+            with Image.open(image) as frame:
+                self.assertEqual(frame.size, (1080, 1920))
 
     def test_only_permission_confirmed_manifest_clips_are_used(self):
         with tempfile.TemporaryDirectory() as td:
