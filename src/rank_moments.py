@@ -1,0 +1,137 @@
+"""Rank discovered videos by public audience response for human moment review.
+
+This does not identify exact timestamps or prove a clip is reusable. It produces
+a ranked research queue; an editor must inspect the VOD, select timestamps,
+and confirm the signed agreement covers that exact use.
+"""
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "output" / "discovered_streams.json"
+RANKED = ROOT / "output" / "ranked_candidates.json"
+QUEUE = ROOT / "output" / "moments_review_queue.json"
+
+
+def _parse_time(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _scaled(values):
+    """Log-scale and min-max normalise values; equal values receive 0.5."""
+    logs = [math.log1p(max(0.0, float(v))) for v in values]
+    low, high = min(logs, default=0.0), max(logs, default=0.0)
+    if high <= low:
+        return [0.5 for _ in logs]
+    return [(v - low) / (high - low) for v in logs]
+
+
+def rank_candidates(candidates, now=None):
+    now = now or datetime.now(timezone.utc)
+    rows = []
+    for item in candidates:
+        views = max(0, int(item.get("view_count", 0) or 0))
+        likes = max(0, int(item.get("like_count", 0) or 0))
+        comments = max(0, int(item.get("comment_count", 0) or 0))
+        published = _parse_time(item.get("published_at"))
+        age_hours = max(1.0, (now - published).total_seconds() / 3600) if published else 24.0
+        views_per_hour = views / age_hours
+        engagement_rate = (likes + comments) / max(views, 1)
+        comments_per_thousand = comments * 1000 / max(views, 1)
+        age_days = age_hours / 24
+        freshness = 1 / (1 + age_days / 14)
+        rows.append({
+            **item,
+            "age_hours_at_scan": round(age_hours, 2),
+            "views_per_hour": round(views_per_hour, 2),
+            "engagement_rate": round(engagement_rate, 6),
+            "comments_per_1000_views": round(comments_per_thousand, 3),
+            "freshness_signal": round(freshness, 4),
+        })
+
+    view_scores = _scaled([r["views_per_hour"] for r in rows])
+    engagement_scores = _scaled([r["engagement_rate"] for r in rows])
+    comment_scores = _scaled([r["comments_per_1000_views"] for r in rows])
+    freshness_scores = _scaled([r["freshness_signal"] for r in rows])
+
+    for i, row in enumerate(rows):
+        # Weighted screening score; not a prediction of virality.
+        score = (
+            0.40 * view_scores[i]
+            + 0.30 * engagement_scores[i]
+            + 0.20 * comment_scores[i]
+            + 0.10 * freshness_scores[i]
+        )
+        row["audience_response_score"] = round(score * 100, 2)
+        row["ranking_method"] = "40% view velocity, 30% engagement rate, 20% comments per 1k views, 10% freshness"
+        row["review_status"] = (
+            "CREATOR_PERMISSION_REPORTED_SCOPE_REVIEW_REQUIRED"
+            if row.get("creator_permission_reported")
+            else "HOLD_PERMISSION_NOT_RECORDED"
+        )
+        row["timestamp_status"] = "EDITOR_MUST_SELECT_AND_VERIFY"
+    return sorted(rows, key=lambda r: (r["audience_response_score"], r["view_count"]), reverse=True)
+
+
+def build_review_queue(ranked, limit=25):
+    queue = []
+    for rank, row in enumerate(ranked, 1):
+        if len(queue) >= limit:
+            break
+        queue.append({
+            "rank": rank,
+            "video_id": row.get("video_id", ""),
+            "title": row.get("title", ""),
+            "creator_name": row.get("configured_creator", ""),
+            "source_url": row.get("url", ""),
+            "audience_response_score": row.get("audience_response_score", 0),
+            "view_count": row.get("view_count", 0),
+            "like_count": row.get("like_count", 0),
+            "comment_count": row.get("comment_count", 0),
+            "views_per_hour": row.get("views_per_hour", 0),
+            "engagement_rate": row.get("engagement_rate", 0),
+            "permission_status": row.get("review_status", ""),
+            "agreement_reference": "",
+            "permission_scope_checked": False,
+            "clip_start_seconds": None,
+            "clip_end_seconds": None,
+            "moment_type": "",
+            "what_happened": "",
+            "why_viewers_liked_it": "",
+            "editor_approved": False,
+            "hold_reason": "Find the exact standout timestamp, verify context, and check the agreement covers this source and intended edits."
+        })
+    return queue
+
+
+def main():
+    if not SOURCE.exists():
+        raise RuntimeError("Run src/discover_streams.py first.")
+    payload = json.loads(SOURCE.read_text(encoding="utf-8"))
+    ranked = rank_candidates(payload.get("candidates", []))
+    RANKED.parent.mkdir(parents=True, exist_ok=True)
+    RANKED.write_text(json.dumps({
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "ranking_note": "Ranks videos by public response signals; it does not claim to identify exact viral timestamps.",
+        "candidate_count": len(ranked),
+        "candidates": ranked
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
+    queue = build_review_queue(ranked)
+    QUEUE.write_text(json.dumps({
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "selection_rule": "Top audience-response candidates are queued for human timestamp/context review. No clip is auto-approved.",
+        "queue_count": len(queue),
+        "moments": queue
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Ranked {len(ranked)} videos; created {len(queue)} human-review slots.")
+
+
+if __name__ == "__main__":
+    main()
