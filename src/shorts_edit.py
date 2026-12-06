@@ -134,7 +134,7 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     # 24 editorial beats: a visual change about every 2.5 seconds.
     # With approved footage available, 20 of 24 beats use real gameplay.
     title = topic["title"].strip()
-    angle = topic["angle"].strip()
+    angle = topic.get("angle", topic.get("setup", "A live gaming moment with an unexpected turn.")).strip()
     if topic.get("moment_type"):
         streamer = topic.get("creator_name", "THE STREAMER").strip().upper()
         setup = topic.get("setup", "Here's the context behind the live moment.").strip()
