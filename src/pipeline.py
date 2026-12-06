@@ -174,8 +174,13 @@ def main():
     audio = OUT / "voice.mp3"
     asyncio.run(make_voice(script, audio))
     render(topic, script, audio)
-    if os.getenv("SKIP_UPLOAD", "false").lower() != "true":
+    secrets_ready = all(os.getenv(k) for k in ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"])
+    if os.getenv("SKIP_UPLOAD", "false").lower() == "true":
+        print("Upload skipped by configuration; rendered file is available as an Actions artifact.")
+    elif secrets_ready:
         upload_video()
+    else:
+        print("YouTube OAuth secrets are not configured yet. Render succeeded; upload skipped.")
     print("Render complete:", OUT / "pixelvice_short.mp4")
 
 
