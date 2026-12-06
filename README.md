@@ -1,15 +1,15 @@
 # Pixelvice Autopilot
 
-Phone-friendly, GitHub Actions-based starter for one original GTA-focused Short per day.
+Phone-friendly, GitHub Actions-based automation for one original GTA-focused Short per day.
 
-## What it does
-- Runs daily on GitHub Actions and can also be started manually.
-- Selects an approved topic from `topics.json`.
-- Creates original US-English narration and voiceover.
-- Builds a vertical 1080x1920 Short with fast cuts, zooms, colour grading and captions.
-- Mixes in gameplay clips only when they are explicitly listed in the permission-checked asset manifest.
-- Uploads through the official YouTube Data API when YouTube OAuth secrets are configured.
-- Defaults to **private** uploads.
+## Daily edit format
+- Target length: about 60 seconds, vertical 1080x1920.
+- US-English narration with a clear hook, quick explanation, and comment prompt.
+- 24 editorial beats, changing the visual roughly every 2–3 seconds.
+- Alternating approved gameplay shots and original graphic scenes.
+- Kinetic headline/caption overlays, punch-in zooms, high-contrast colour grade, and original generated transition/impact sound design.
+- Voice compression/limiting and a quieter original audio bed.
+- Topic queue contains 12 rotating GTA/open-world discussion angles. Speculation is labelled; unverified features are not presented as facts.
 
 ## Gameplay clips
 Put gameplay files in `assets/gameplay/` and list each file in `assets/gameplay/manifest.json`. Start with `manifest.example.json`.
@@ -18,23 +18,26 @@ For each clip, provide:
 - `file`: path relative to the repository root.
 - `source`: creator/source URL or a note that it is your own recording.
 - `license`: the licence or written permission basis.
-- `permission_confirmed`: set to `true` only after confirming that the clip may be edited and used in a monetized YouTube video.
+- `permission_confirmed`: set to `true` only after confirming the clip may be edited and used in a monetized YouTube video.
 
-The renderer uses approved clips as short alternating gameplay shots, with original graphic cards between them. Unlisted clips and entries without source/licence details or permission confirmation are ignored. A public YouTube/Google video is not automatically reusable.
+Only clips with a file, source, licence, and confirmed permission are used. A public video is not automatically reusable. If no approved clips exist, the renderer uses original motion graphics rather than pretending to show GTA gameplay.
 
-## YouTube setup
-Create a Google Cloud project, enable YouTube Data API v3, configure OAuth consent, and authorize the YouTube channel you own. Add these as **Repository secrets**:
+## Schedule and YouTube
+- Daily schedule: 13:30 UTC (19:00 India Standard Time).
+- Manual run: Actions → Pixelvice Daily Short → Run workflow.
+- Upload uses the official YouTube Data API when OAuth secrets are configured.
+- Upload defaults to **private**. Change repository variable `PUBLISH_MODE` to `public` only after reviewing the generated video.
+
+Add these as **Repository secrets**:
 - `YOUTUBE_CLIENT_ID`
 - `YOUTUBE_CLIENT_SECRET`
 - `YOUTUBE_REFRESH_TOKEN`
 
-Set repository variable `PUBLISH_MODE` to `private` for testing. Change to `public` only when you deliberately want public publishing. Never put credentials in code or chat.
+Never put credentials in code or chat.
 
 ## Limits
 - GitHub Actions is scheduled cloud automation, not a 24/7 server. Runs can be delayed or limited.
 - Edge TTS is an online service; availability and terms can change.
 - No view count or viral result is guaranteed.
-- If no approved gameplay clips are present, the Short uses original motion graphics instead of pretending to show game footage.
+- The edit engine applies high-energy documentary pacing; it does not guarantee the exact quality of a human editor or any particular creator.
 
-## Run
-Open **Actions → Pixelvice Daily Short → Run workflow**. The schedule is daily at 13:30 UTC (19:00 India Standard Time).
