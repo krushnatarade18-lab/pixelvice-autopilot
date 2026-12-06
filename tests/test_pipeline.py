@@ -132,6 +132,25 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("Minecraft", script)
         self.assertIn("InternationalCreator", script)
 
+    def test_authorized_live_feed_requires_explicit_scope_and_agreement(self):
+        from src.capture_authorized_streams import load_sources
+        valid = {
+            "creator_name": "Creator",
+            "stream_url": "https://media.example.net/live.m3u8",
+            "agreement_reference": "AGREEMENT-REF",
+            "license": "Written permission for recording and monetized edits",
+            "permission_confirmed": True,
+            "permission_scope_checked": True,
+            "permitted_uses": ["editing", "commentary", "monetized_youtube"],
+            "platforms": ["YouTube"]
+        }
+        with patch("src.capture_authorized_streams._safe_feed_url", return_value=True):
+            self.assertEqual(len(load_sources(json.dumps([valid]))), 1)
+            invalid = {**valid, "permission_scope_checked": False}
+            self.assertEqual(load_sources(json.dumps([invalid])), [])
+            invalid = {**valid, "agreement_reference": ""}
+            self.assertEqual(load_sources(json.dumps([invalid])), [])
+
     def test_discovery_queue_keeps_public_candidates_but_never_approves_them(self):
         from src.rank_moments import build_review_queue
         queue = build_review_queue([{
