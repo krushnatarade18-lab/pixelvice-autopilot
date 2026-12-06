@@ -55,10 +55,13 @@ def build_script(topic):
             "What would your reaction have been? Tell us below, and follow Pixelvice for more international gaming moments."
         )
     title = topic["title"].strip()
-    angle = topic["angle"].strip()
+    angle = topic.get("angle", topic.get("setup", "A gaming moment worth understanding.")).strip()
+    game = topic.get("game", "Gaming").strip()
+    category = topic.get("category", "gaming").strip()
     return (
         f"Stop scrolling. Today we're breaking down {title}. {angle} "
-        "We'll separate confirmed details from speculation and explain why this moment matters to players. "
+        f"This story comes from {game}, in the {category} space. "
+        "We'll separate confirmed details from speculation and explain why viewers cared. "
         "What do you think? Drop your take below, and follow Pixelvice for more international gaming moments."
     )
 
@@ -206,14 +209,15 @@ def render(topic, script, audio_path):
     }, indent=2), encoding="utf-8")
     (OUT / "script.txt").write_text(script, encoding="utf-8")
     (OUT / "metadata.json").write_text(json.dumps({
-        "title": topic["title"] + " | GTA 6 Breakdown #Shorts",
+        "title": topic["title"] + " | Pixelvice Gaming Moments #Shorts",
         "description": (
-            "Daily original GTA gaming commentary. Fast-paced editorial cuts, captions and original sound design. "
-            "Any gameplay footage used is listed in the project's permission-checked gameplay manifest. "
-            "Fan discussion is labelled; confirmed information should be checked against official Rockstar sources.\n\n"
-            "#GTA6 #Gaming #Shorts"
+            f"Original commentary and analysis about {topic.get('game', 'gaming')} and international livestream culture. "
+            "Edited with fast cuts, captions, reframing and original sound design. "
+            "Any creator footage used is listed in the permission-checked media manifest. "
+            "A public stream link is not proof of reuse permission.\n\n"
+            "#Gaming #StreamerMoments #Shorts"
         ),
-        "tags": ["GTA6", "GTA", "Gaming", "RockstarGames", "Shorts"],
+        "tags": ["Gaming", "StreamerMoments", topic.get("game", "Gaming"), "LiveStream", "Shorts"],
         "privacy": PUBLISH_MODE,
         "target_duration_seconds": 60,
         "rendered_duration_seconds": round(actual_duration, 2),
