@@ -77,3 +77,27 @@ Never put credentials in code or chat.
 - It does not have blanket rights to any streamer footage. An authorized clip and an editor-reviewed moment entry are required.
 - GitHub Actions is scheduled cloud automation, not a 24/7 server. Runs can be delayed or limited.
 - No view count or viral result is guaranteed.
+
+## Frequent authorized live-feed scanning
+- `.github/workflows/authorized-live-scanner.yml` checks creator-provided live ingest feeds every 15 minutes.
+- The scanner requires the GitHub Actions secret `AUTHORIZED_STREAM_SOURCES_JSON`. It must contain a JSON array of creator-provided HTTPS/RTMPS feed URLs plus explicit written-permission scope, agreement reference, allowed uses, and YouTube platform authorization. Feed URLs stay in the secret and are not committed to the repository.
+- Example secret value (replace placeholders with the creator/rightsholder's actual direct feed endpoint and agreement reference):
+```json
+[
+  {
+    "creator_name": "Creator name",
+    "stream_url": "https://creator-provided.example/live/index.m3u8",
+    "agreement_reference": "PRIVATE-AGREEMENT-REFERENCE",
+    "license": "Written permission to record, edit, comment on, and monetize on YouTube",
+    "permission_confirmed": true,
+    "permission_scope_checked": true,
+    "permitted_uses": ["editing", "commentary", "monetized_youtube"],
+    "platforms": ["YouTube"],
+    "attribution_required": true,
+    "attribution_text": "Creator-approved credit wording"
+  }
+]
+```
+- It captures up to 90 seconds from at most five feeds per run, every 15 minutes, then scans approved capture files for high-energy 2-second windows. Captured media and candidate timestamps are stored as a one-day Actions artifact.
+- This uses direct feeds supplied by the rightsholder. A YouTube watch URL, Twitch channel URL, or public stream page is not a direct ingest feed; the creator must supply an authorized feed/recording endpoint. The workflow does not scrape platform pages or bypass download controls.
+- Audio peaks only identify candidate moments, not humour or context. Candidates are not automatically labelled funny or uploaded as finished Shorts without semantic/context verification. This avoids publishing a loud but irrelevant moment as a comedy clip.
