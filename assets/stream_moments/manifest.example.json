@@ -4,7 +4,25 @@
       "file": "assets/stream_moments/your-approved-clip.mp4",
       "source": "Original creator URL or 'my own recording'",
       "license": "Written permission for editing and monetized YouTube use",
-      "permission_confirmed": false
+      "permission_confirmed": false,
+      "creator_name": "Creator name",
+      "agreement_reference": "PRIVATE-AGREEMENT-REF-001",
+      "permitted_uses": [
+        "editing",
+        "commentary",
+        "cropping",
+        "captions",
+        "monetized_youtube"
+      ],
+      "platforms": [
+        "YouTube"
+      ],
+      "territory": "Worldwide",
+      "expires_on": "YYYY-MM-DD or null",
+      "attribution_required": true,
+      "attribution_text": "Creator-approved attribution wording",
+      "reviewed_by": "Editor",
+      "reviewed_at": "YYYY-MM-DD"
     }
   ]
 }
