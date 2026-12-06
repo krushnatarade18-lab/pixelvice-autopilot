@@ -152,10 +152,24 @@ def get_licensed_gameplay_clips():
     except (json.JSONDecodeError, OSError) as exc:
         raise RuntimeError("Invalid assets/gameplay/manifest.json") from exc
     clips = []
+    required_uses = {"editing", "commentary", "monetized_youtube"}
     for item in manifest.get("clips", []):
         if item.get("permission_confirmed") is not True:
             continue
+        if item.get("permission_scope_checked") is not True:
+            continue
         if not item.get("license") or not item.get("source"):
+            continue
+        if not required_uses.issubset(set(item.get("permitted_uses", []))):
+            continue
+        if "YouTube" not in item.get("platforms", []):
+            continue
+        try:
+            clip_start = float(item["clip_start_seconds"])
+            clip_end = float(item["clip_end_seconds"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if clip_start < 0 or clip_end <= clip_start:
             continue
         rel = Path(item.get("file", ""))
         if rel.is_absolute() or ".." in rel.parts:
@@ -165,7 +179,15 @@ def get_licensed_gameplay_clips():
             continue
         if path.suffix.lower() not in {".mp4", ".mov", ".mkv", ".webm"}:
             continue
-        clips.append(path)
+        clips.append({
+            "path": path,
+            "start_seconds": clip_start,
+            "end_seconds": clip_end,
+            "creator_name": item.get("creator_name", ""),
+            "agreement_reference": item.get("agreement_reference", ""),
+            "attribution_required": bool(item.get("attribution_required", False)),
+            "attribution_text": item.get("attribution_text", ""),
+        })
     return clips
 
 
@@ -204,6 +226,8 @@ def render(topic, script, audio_path):
         "audio_stream": True,
         "footage_status": "AUTHORIZED_CLIPS_READY" if gameplay_clips else "WAITING_FOR_AUTHORIZED_CLIPS",
         "authorized_clip_count": len(gameplay_clips),
+        "permission_scope_checked": True,
+        "source_timecodes_required": True,
         "expected_footage_beats": 20 if gameplay_clips else 0,
         "expected_footage_coverage_percent": 83.3 if gameplay_clips else 0
     }, indent=2), encoding="utf-8")
@@ -223,6 +247,7 @@ def render(topic, script, audio_path):
         "rendered_duration_seconds": round(actual_duration, 2),
         "footage_status": "AUTHORIZED_CLIPS_READY" if gameplay_clips else "WAITING_FOR_AUTHORIZED_CLIPS",
         "authorized_clip_count": len(gameplay_clips),
+        "permission_scope_checked": True,
         "expected_footage_coverage_percent": 83.3 if gameplay_clips else 0,
         "edit_style": "high-energy documentary pacing; frequent cuts; kinetic captions; zooms; original SFX"
     }, indent=2), encoding="utf-8")
