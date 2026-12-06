@@ -1,29 +1,34 @@
-# Pixelvice Autopilot
+# Pixelvice Autopilot — International Gaming Moments
 
-Phone-friendly, GitHub Actions-based automation for one original GTA-focused Short per day.
+A phone-friendly, GitHub Actions-based editor for short international gaming stories: funny stream moments, surprising live reactions, tense plays, and serious gaming discussions.
 
-## Daily edit format
-- Target length: about 60 seconds, vertical 1080x1920.
-- US-English narration with a clear hook, quick explanation, and comment prompt.
-- 24 editorial beats, changing the visual roughly every 2–3 seconds.
-- When approved gameplay is supplied, 20 of 24 beats (about 83%) use real gameplay footage; the opening, setup and closing beats remain designed graphic cards.
-- Gameplay shots receive a transparent editorial HUD, reframing, punch-in zoom, contrast and saturation treatment.
-- Kinetic headline/caption overlays, high-contrast colour grade, and original generated transition/impact sound design.
-- Voice compression/limiting and a quieter original audio bed.
-- Topic queue contains rotating GTA/open-world discussion angles. Speculation is labelled; unverified features are not presented as facts.
+## Editorial format
+- Vertical 1080x1920, approximately 45–60 seconds.
+- Natural US English narration (default voice: en-US-GuyNeural); script explains the context and why the moment matters.
+- 24 editorial beats, with frequent cuts, reframing, punch-in zooms, motion, captions, colour treatment, and original generated transition/impact sound design.
+- A story-led sequence: hook → streamer/context → what happened → reaction → why viewers cared → audience question.
+- Serious moments use a respectful explanatory tone; comedy moments use timing and reaction without humiliating or targeting people.
+- Designed to explain a moment, not simply repost a stream clip.
 
-## Gameplay clips
-The repository does not contain bundled GTA gameplay footage. To make real gameplay appear, supply recordings you own or clips for which you have explicit written permission covering editing and monetized YouTube use.
+## Important: creator permission and platform rules
+A public livestream or VOD is not automatically free to download, edit, or monetize. Use only:
+1. your own recordings, or
+2. clips for which the streamer/rightsholder has explicitly granted permission for editing and monetized YouTube use, or
+3. footage released under a licence that clearly allows the intended reuse.
 
-Put gameplay files in `assets/gameplay/` and list each file in `assets/gameplay/manifest.json`. Start with `manifest.example.json`.
+Do not bypass platform download restrictions, DRM, or creator settings. Do not assume that credit alone grants permission. Keep proof of permission outside the repository and record the permission basis in the manifest.
 
-For each clip, provide:
-- `file`: path relative to the repository root.
-- `source`: creator/source URL or a note that it is your own recording.
-- `license`: the licence or written permission basis.
-- `permission_confirmed`: set to `true` only after confirming the clip may be edited and used in a monetized YouTube video.
+## Add an editor-reviewed moment
+1. Add a short vertical or landscape source clip to `assets/stream_moments/`.
+2. Add its path and rights details to `assets/stream_moments/manifest.json`, using `manifest.example.json`.
+3. Add a story entry to `moments.json`, using `moments.example.json`.
+4. Write your own context, what happened, why viewers reacted, and a concise title. Do not present rumours as confirmed facts.
+5. Run **Actions → Pixelvice Daily Short → Run workflow**. The generated MP4 and preflight report are saved as an Actions artifact.
 
-Only clips with a file, source, licence, and confirmed permission are used. A public video is not automatically reusable. If no approved clips exist, the renderer uses original motion graphics rather than pretending to show GTA gameplay.
+A clip is eligible only when `permission_confirmed` is exactly `true`, and the manifest contains a source and licence/permission description. If no approved clips are available, the system uses original motion graphics and marks the preflight as waiting for authorized clips; it does not pretend those graphics are real livestream footage.
+
+## Moment story format
+`moments.json` is an editor-curated queue, not an automatic scraper of other people's streams. It can include funny, impressive, surprising, or serious moments. The source URL is for attribution/context and does not itself prove reuse rights.
 
 ## Schedule and YouTube
 - Daily schedule: 13:30 UTC (19:00 India Standard Time).
@@ -31,15 +36,15 @@ Only clips with a file, source, licence, and confirmed permission are used. A pu
 - Upload uses the official YouTube Data API when OAuth secrets are configured.
 - Upload defaults to **private**. Change repository variable `PUBLISH_MODE` to `public` only after reviewing the generated video.
 
-Add these as **Repository secrets**:
+Repository secrets:
 - `YOUTUBE_CLIENT_ID`
 - `YOUTUBE_CLIENT_SECRET`
 - `YOUTUBE_REFRESH_TOKEN`
 
 Never put credentials in code or chat.
 
-## Limits
+## Current limitations
+- The project does not automatically monitor Twitch/YouTube livestreams or identify viral moments yet.
+- It does not have blanket rights to any streamer footage. An authorized clip and an editor-reviewed moment entry are required.
 - GitHub Actions is scheduled cloud automation, not a 24/7 server. Runs can be delayed or limited.
-- Edge TTS is an online service; availability and terms can change.
 - No view count or viral result is guaranteed.
-- The edit engine applies high-energy documentary pacing; it does not guarantee the exact quality of a human editor or any particular creator.
