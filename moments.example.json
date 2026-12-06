@@ -1,0 +1,13 @@
+[
+  {
+    "moment_type": "funny_live_reaction",
+    "creator_name": "Streamer name",
+    "title": "The unexpected moment that made the chat react",
+    "setup": "Explain what the streamer was doing and what viewers needed to know before the moment.",
+    "what_happened": "Describe the key event in your own words, accurately and without exaggeration.",
+    "why_it_landed": "Explain the timing, surprise, skill, or reaction that made the moment memorable.",
+    "source_url": "https://example.com/source-vod",
+    "clip_file": "assets/stream_moments/your-approved-clip.mp4",
+    "permission_confirmed": false
+  }
+]
