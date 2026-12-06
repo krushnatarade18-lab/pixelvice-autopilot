@@ -58,8 +58,23 @@ class PipelineTests(unittest.TestCase):
         }
         script = build_script(topic)
         self.assertIn("audio", script.lower())
-        self.assertIn("cannot tell the whole story", script.lower())
-        self.assertIn("not a claim that the moment is funny", script.lower())
+        self.assertIn("not proof that something is funny", script.lower())
+        self.assertIn("AI-selected", script)
+
+    def test_ai_candidate_script_uses_transcript_and_reaction_cues(self):
+        topic = {
+            "title": "A live moment",
+            "creator_name": "ExampleCreator",
+            "auto_detected_candidate": True,
+            "ai_highlight_score": 78.5,
+            "reaction_cues": ["lmao", "no way"],
+            "transcript_excerpt": "Bro, no way! That just happened."
+        }
+        script = build_script(topic)
+        self.assertIn("78.5", script)
+        self.assertIn("lmao, no way", script)
+        self.assertIn("Bro, no way", script)
+        self.assertIn("not proof", script.lower())
 
     def test_stream_moment_script_explains_context_and_reaction(self):
         topic = {
