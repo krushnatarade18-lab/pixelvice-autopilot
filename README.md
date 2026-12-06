@@ -6,12 +6,15 @@ Phone-friendly, GitHub Actions-based automation for one original GTA-focused Sho
 - Target length: about 60 seconds, vertical 1080x1920.
 - US-English narration with a clear hook, quick explanation, and comment prompt.
 - 24 editorial beats, changing the visual roughly every 2–3 seconds.
-- Alternating approved gameplay shots and original graphic scenes.
-- Kinetic headline/caption overlays, punch-in zooms, high-contrast colour grade, and original generated transition/impact sound design.
+- When approved gameplay is supplied, 20 of 24 beats (about 83%) use real gameplay footage; the opening, setup and closing beats remain designed graphic cards.
+- Gameplay shots receive a transparent editorial HUD, reframing, punch-in zoom, contrast and saturation treatment.
+- Kinetic headline/caption overlays, high-contrast colour grade, and original generated transition/impact sound design.
 - Voice compression/limiting and a quieter original audio bed.
-- Topic queue contains 12 rotating GTA/open-world discussion angles. Speculation is labelled; unverified features are not presented as facts.
+- Topic queue contains rotating GTA/open-world discussion angles. Speculation is labelled; unverified features are not presented as facts.
 
 ## Gameplay clips
+The repository does not contain bundled GTA gameplay footage. To make real gameplay appear, supply recordings you own or clips for which you have explicit written permission covering editing and monetized YouTube use.
+
 Put gameplay files in `assets/gameplay/` and list each file in `assets/gameplay/manifest.json`. Start with `manifest.example.json`.
 
 For each clip, provide:
@@ -28,26 +31,15 @@ Only clips with a file, source, licence, and confirmed permission are used. A pu
 - Upload uses the official YouTube Data API when OAuth secrets are configured.
 - Upload defaults to **private**. Change repository variable `PUBLISH_MODE` to `public` only after reviewing the generated video.
 
-### One-time YouTube authorization
+Add these as **Repository secrets**:
+- `YOUTUBE_CLIENT_ID`
+- `YOUTUBE_CLIENT_SECRET`
+- `YOUTUBE_REFRESH_TOKEN`
 
-This is the only account-authorization step; GitHub cannot create a refresh token on your behalf.
-
-1. In [Google Cloud Console](https://console.cloud.google.com/), create/select a project and enable **YouTube Data API v3**.
-2. Configure the OAuth consent screen. Add your own Google account as a test user if the app is in Testing.
-3. Create an OAuth client with application type **Desktop app** and download its JSON file.
-4. On your laptop, clone this repository, install dependencies with `python -m pip install -r requirements.txt`, and save that downloaded file in the repository root as `client_secret.json`.
-5. Run `python scripts/get_youtube_refresh_token.py` and authorize the YouTube channel that should receive the Shorts.
-6. In GitHub → Settings → Secrets and variables → Actions, add these **Repository secrets**:
-   - `YOUTUBE_CLIENT_ID` — from the downloaded OAuth JSON.
-   - `YOUTUBE_CLIENT_SECRET` — from the downloaded OAuth JSON.
-   - `YOUTUBE_REFRESH_TOKEN` — printed once by the helper script.
-7. Delete your local `client_secret.json` after setup. Never commit it or share any token in chat.
-
-The workflow intentionally uploads as **private** by default. Review a generated Short first; only then set repository variable `PUBLISH_MODE` to `public` if you want unattended public publishing. The helper does not upload anything itself.
+Never put credentials in code or chat.
 
 ## Limits
 - GitHub Actions is scheduled cloud automation, not a 24/7 server. Runs can be delayed or limited.
 - Edge TTS is an online service; availability and terms can change.
 - No view count or viral result is guaranteed.
 - The edit engine applies high-energy documentary pacing; it does not guarantee the exact quality of a human editor or any particular creator.
-
