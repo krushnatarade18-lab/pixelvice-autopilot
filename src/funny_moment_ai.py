@@ -6,6 +6,8 @@ and the existing rights/approval gates remain mandatory.
 """
 import re
 
+_WHISPER_MODEL = None
+
 REACTION_TERMS = {
     "laugh": 2.0, "laughing": 2.0, "lmao": 2.5, "lol": 1.2,
     "no way": 2.0, "what": 0.4, "oh my": 1.3, "bro": 0.7,
@@ -53,7 +55,11 @@ def transcribe_media(path, start, duration):
     import tempfile
     import subprocess
     from pathlib import Path
+    global _WHISPER_MODEL
     from faster_whisper import WhisperModel
+
+    if _WHISPER_MODEL is None:
+        _WHISPER_MODEL = WhisperModel("tiny.en", device="cpu", compute_type="int8")
 
     with tempfile.TemporaryDirectory() as td:
         wav_path = Path(td) / "speech.wav"
@@ -61,8 +67,7 @@ def transcribe_media(path, start, duration):
             "ffmpeg", "-y", "-v", "error", "-ss", str(start), "-t", str(duration),
             "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", str(wav_path)
         ], check=True, capture_output=True)
-        model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
-        segments, _ = model.transcribe(str(wav_path), vad_filter=True, beam_size=1)
+        segments, _ = _WHISPER_MODEL.transcribe(str(wav_path), vad_filter=True, beam_size=1)
         return [
             {"start": start + float(s.start), "end": start + float(s.end), "text": s.text}
             for s in segments
