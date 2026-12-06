@@ -27,12 +27,18 @@ def discover():
         # A pair of broad searches replaces dozens of per-channel/per-keyword searches.
         # This keeps the workflow much less likely to exhaust the API search quota.
         terms = [str(x).strip() for x in config.get("search_terms", []) if str(x).strip()]
+        configured_channels = [
+            x for x in config.get("channels", [])
+            if x.get("enabled") and x.get("live_monitoring_enabled", True)
+        ]
         creator_names = [
             str(x.get("name", "")).strip()
-            for x in config.get("channels", [])
-            if x.get("enabled") and x.get("name")
+            for x in configured_channels
+            if x.get("name")
         ]
-        query_parts = (terms[:4] + creator_names[:4])
+        # Include every enabled configured creator in scheduled discovery.
+        # YouTube's public Data API cannot change a viewer's bell settings.
+        query_parts = (terms[:2] + creator_names)
         query = " | ".join(query_parts)[:450]
 
         def add_results(response, source_label):
@@ -95,7 +101,13 @@ def discover():
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source": "YouTube Data API",
         "discovery_error": discovery_error,
-        "note": "Public metadata only. No video files were downloaded. Popularity does not identify exact standout timestamps or grant reuse rights. Every creator's footage remains unapproved until rights are independently verified.",
+        "note": "Public metadata only. Configured channel URLs are monitored by scheduled API polling; this does not change YouTube bell settings. No video files were downloaded. Popularity does not identify exact standout timestamps or grant reuse rights. Every creator's footage remains unapproved until written permission and exact monetized-edit scope are verified.",
+        "monitored_channels": [
+            {"name": item.get("name", ""), "handle": item.get("handle", ""),
+             "channel_url": item.get("channel_url", "")}
+            for item in config.get("channels", [])
+            if item.get("enabled") and item.get("live_monitoring_enabled", True)
+        ],
         "candidate_count": len(candidates),
         "candidates": candidates
     }
