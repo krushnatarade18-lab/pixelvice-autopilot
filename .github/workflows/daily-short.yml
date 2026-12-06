@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: pixelvice-daily-short
@@ -38,6 +39,13 @@ jobs:
           pip install -r requirements.txt
       - name: Run pipeline checks
         run: python -m unittest discover -s tests -v
+      - name: Download latest authorized live scan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python src/download_latest_live_scan.py
+      - name: Prepare highest-energy authorized moment
+        run: python src/prepare_auto_moment.py
       - name: Generate and upload Short
         run: python src/pipeline.py
       - name: Save rendered video as workflow artifact
