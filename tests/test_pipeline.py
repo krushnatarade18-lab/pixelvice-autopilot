@@ -83,7 +83,7 @@ class PipelineTests(unittest.TestCase):
                     "clip_end_seconds": 28.0,
                     "creator_name": "Creator",
                     "agreement_reference": "PRIVATE-REF"
-                }]}
+                }]
             }), encoding="utf-8")
             with patch("src.pipeline.ROOT", root):
                 clips = get_licensed_gameplay_clips()
