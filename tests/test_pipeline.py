@@ -113,7 +113,7 @@ class PipelineTests(unittest.TestCase):
             manifest = {
                 "clips": [
                     {"file": "assets/gameplay/approved.mp4", "source": "permission URL",
-                     "license": "written permission", "permission_confirmed": True,
+                     "license": "written permission", "agreement_reference": "AGREEMENT-1", "permission_confirmed": True,
                      "permission_scope_checked": True,
                      "permitted_uses": ["editing", "commentary", "monetized_youtube"],
                      "platforms": ["YouTube"], "clip_start_seconds": 0, "clip_end_seconds": 10},
