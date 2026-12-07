@@ -1,6 +1,13 @@
 name: Discover Stream Moments
 
 on:
+  push:
+    paths:
+      - "src/discover_streams.py"
+      - "src/rank_moments.py"
+      - "tests/**"
+      - "creators.json"
+      - ".github/workflows/discover-streams.yml"
   workflow_dispatch:
   schedule:
     - cron: "0 13 * * *"
@@ -25,6 +32,8 @@ jobs:
           sudo apt-get install -y ffmpeg
       - name: Install dependencies
         run: pip install -r requirements.txt
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
       - name: Discover public livestreams and audience metrics
         run: python src/discover_streams.py
       - name: Rank candidates and build human review queue
