@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "output" / "discovered_streams.json"
 RANKED = ROOT / "output" / "ranked_candidates.json"
 QUEUE = ROOT / "output" / "moments_review_queue.json"
+LEADERBOARD = ROOT / "output" / "creator_leaderboard.json"
 
 
 def _parse_time(value):
@@ -80,6 +81,46 @@ def rank_candidates(candidates, now=None):
     return sorted(rows, key=lambda r: (r["audience_response_score"], r["view_count"]), reverse=True)
 
 
+def build_creator_leaderboard(ranked, limit=10):
+    """Aggregate public response signals per creator; never imply clip rights."""
+    groups = {}
+    for row in ranked:
+        name = row.get("configured_creator") or row.get("channel_title") or "Unknown creator"
+        bucket = groups.setdefault(name, {
+            "creator_name": name, "videos_found": 0, "total_views": 0,
+            "total_likes": 0, "total_comments": 0, "views_per_hour": [],
+            "engagement_rates": [], "video_urls": []
+        })
+        bucket["videos_found"] += 1
+        bucket["total_views"] += int(row.get("view_count", 0) or 0)
+        bucket["total_likes"] += int(row.get("like_count", 0) or 0)
+        bucket["total_comments"] += int(row.get("comment_count", 0) or 0)
+        bucket["views_per_hour"].append(float(row.get("views_per_hour", 0) or 0))
+        bucket["engagement_rates"].append(float(row.get("engagement_rate", 0) or 0))
+        if row.get("url") and len(bucket["video_urls"]) < 5:
+            bucket["video_urls"].append(row["url"])
+    rows = []
+    for bucket in groups.values():
+        velocity = sum(bucket["views_per_hour"]) / max(1, len(bucket["views_per_hour"]))
+        engagement = sum(bucket["engagement_rates"]) / max(1, len(bucket["engagement_rates"]))
+        rows.append({
+            "creator_name": bucket["creator_name"],
+            "videos_found": bucket["videos_found"],
+            "total_views": bucket["total_views"],
+            "total_likes": bucket["total_likes"],
+            "total_comments": bucket["total_comments"],
+            "average_views_per_hour": round(velocity, 2),
+            "average_engagement_rate": round(engagement, 6),
+            "top_video_urls": bucket["video_urls"],
+            "reuse_permission": "UNKNOWN_NOT_GRANTED_BY_DISCOVERY",
+            "clip_extraction_status": "NOT_AVAILABLE_FROM_METADATA_ONLY"
+        })
+    rows.sort(key=lambda r: (r["average_views_per_hour"], r["total_views"]), reverse=True)
+    for index, row in enumerate(rows[:limit], 1):
+        row["rank"] = index
+    return rows[:limit]
+
+
 def build_review_queue(ranked, limit=25):
     """Keep discovery visible for review, but never treat a public video as cleared footage."""
     queue = []
@@ -126,6 +167,14 @@ def main():
         "candidates": ranked
     }, indent=2, ensure_ascii=False), encoding="utf-8")
     queue = build_review_queue(ranked)
+    leaderboard = build_creator_leaderboard(ranked, limit=10)
+    LEADERBOARD.write_text(json.dumps({
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "ranking_basis": "Average views per hour across discovered videos, with total views as tie-breaker",
+        "note": "Metadata-based discovery leaderboard, not an official global creator ranking or prediction of virality. It does not identify timestamps or grant reuse rights.",
+        "creator_count": len(leaderboard),
+        "creators": leaderboard
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
     QUEUE.write_text(json.dumps({
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "selection_rule": "Top audience-response candidates are queued for human timestamp/context review. No clip is auto-approved.",
@@ -133,7 +182,7 @@ def main():
         "permission_gate": "Only creator-configured candidates with owner-reported signed permission are included. Specific source and edit scope still require human verification.",
         "moments": queue
     }, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"Ranked {len(ranked)} videos; created {len(queue)} human-review slots.")
+    print(f"Ranked {len(ranked)} videos; ranked {len(leaderboard)} creators; created {len(queue)} research slots.")
 
 
 if __name__ == "__main__":
