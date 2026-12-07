@@ -36,27 +36,26 @@ def authorized_entries():
     for manifest_path in existing:
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
         for item in data.get("clips", []):
-        if item.get("permission_confirmed") is not True or item.get("permission_scope_checked") is not True:
-            continue
-        if not item.get("source") or not item.get("license") or not item.get("agreement_reference"):
-            continue
-        if not required.issubset(set(item.get("permitted_uses", []))) or "YouTube" not in item.get("platforms", []):
-            continue
-        rel = Path(item.get("file", ""))
-        if rel.is_absolute() or ".." in rel.parts:
-            continue
-        path = (ROOT / rel).resolve()
-        if not path.is_relative_to(ROOT) or not path.is_file() or path.suffix.lower() not in {".mp4", ".mov", ".mkv", ".webm"}:
-            continue
-        try:
-            start, end = float(item["clip_start_seconds"]), float(item["clip_end_seconds"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if start < 0 or end <= start:
-            continue
+            if item.get("permission_confirmed") is not True or item.get("permission_scope_checked") is not True:
+                continue
+            if not item.get("source") or not item.get("license") or not item.get("agreement_reference"):
+                continue
+            if not required.issubset(set(item.get("permitted_uses", []))) or "YouTube" not in item.get("platforms", []):
+                continue
+            rel = Path(item.get("file", ""))
+            if rel.is_absolute() or ".." in rel.parts:
+                continue
+            path = (ROOT / rel).resolve()
+            if not path.is_relative_to(ROOT) or not path.is_file() or path.suffix.lower() not in {".mp4", ".mov", ".mkv", ".webm"}:
+                continue
+            try:
+                start, end = float(item["clip_start_seconds"]), float(item["clip_end_seconds"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if start < 0 or end <= start:
+                continue
             result.append({**item, "_path": path, "_start": start, "_end": end})
     return result
-
 
 def _rms_samples(samples):
     if not samples:
