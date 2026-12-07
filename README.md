@@ -109,3 +109,7 @@ Never put credentials in code or chat.
 - Run **Actions → Pixelvice Render Smoke Test → Run workflow** to test the complete editor without requiring a creator feed or YouTube credentials.
 - This workflow renders an original graphics-only demonstration, then verifies that the MP4 is non-empty, contains both video and audio streams, and is 45–65 seconds long. Upload is forcibly disabled.
 - The smoke-test artifact is a renderer validation sample, not a gameplay highlight. It does not count as the daily creator-moment upload and must not be presented as real streamer footage.
+
+## Setup readiness audit (new)
+- Run **Actions → Pixelvice Setup Readiness Check → Run workflow** to check whether the discovery key, all three YouTube OAuth secrets, and the authorized-feed secret are present.
+- The workflow reports only CONFIGURED/MISSING and basic JSON structure counts; it never prints secret values. A configured feed still needs to be reachable and genuinely covered by written permission.
