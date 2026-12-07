@@ -1,3 +1,4 @@
+import json
 import math
 import random
 import struct
@@ -234,6 +235,7 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     duration = min(60.0, max(45.0, float(duration_probe.stdout.strip())))
     scene_duration = duration / len(beats)
     segment_paths = []
+    timeline = []
 
     for index, (headline, caption) in enumerate(beats, 1):
         use_footage = uses_gameplay(index, len(beats), bool(gameplay_clips))
@@ -241,6 +243,9 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         _make_visual(visual, headline, caption, index, len(beats), footage=use_footage)
         segment = Path(temp_root) / f"segment_{index:02d}.mp4"
         frames = max(1, round(scene_duration * FPS))
+        source_seek = None
+        source_duration = None
+        clip = None
         if use_footage:
             # Spread each approved source window across its assigned beats; never seek
             # to arbitrary offsets or loop footage beyond the editor-approved in/out points.
@@ -267,7 +272,7 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
                 "-filter_complex",
                 f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps={FPS},"
                 f"tpad=stop_mode=clone:stop_duration={max(0.0, scene_duration-source_duration):.3f},"
-                f"zoompan=z='min(zoom+0.00055,1.035)':d=1:s=1080x1920:fps={FPS},"
+                f"zoompan=z='min(zoom+0.00055,1.035)':x='iw/2-(iw/zoom/2)+sin(on/45)*18':y='ih/2-(ih/zoom/2)+cos(on/55)*24':d=1:s=1080x1920:fps={FPS},"
                 "eq=contrast=1.12:saturation=1.28:gamma=0.98,unsharp=5:5:0.55,setsar=1[base];"
                 "[base][1:v]overlay=0:0:shortest=1,format=yuv420p[v]",
                 "-map", "[v]", "-an", "-r", str(FPS), "-t", f"{scene_duration:.3f}",
@@ -277,12 +282,37 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             cmd = [
                 "ffmpeg", "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(visual),
                 "-t", f"{scene_duration:.3f}", "-vf",
-                f"scale=1188:2112,zoompan=z='min(zoom+0.0007,1.055)':d=1:s=1080x1920:fps={FPS},"
+                f"scale=1188:2112,zoompan=z='min(zoom+0.0007,1.055)':x='iw/2-(iw/zoom/2)+sin(on/42)*22':y='ih/2-(ih/zoom/2)+cos(on/51)*28':d=1:s=1080x1920:fps={FPS},"
                 "eq=contrast=1.14:saturation=1.36:gamma=0.98,unsharp=5:5:0.6,setsar=1,format=yuv420p",
                 "-an", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", str(segment)
             ]
         _run(cmd)
         segment_paths.append(segment)
+        timeline.append({
+            "scene": index,
+            "start_seconds": round((index - 1) * scene_duration, 3),
+            "end_seconds": round(index * scene_duration, 3),
+            "duration_seconds": round(scene_duration, 3),
+            "headline": headline,
+            "caption": caption,
+            "visual_type": "authorized_gameplay_with_hud" if use_footage else "original_motion_graphic",
+            "source_file": str(clip["path"]) if clip else None,
+            "source_in_seconds": round(source_seek, 3) if source_seek is not None else None,
+            "source_out_seconds": round(source_seek + source_duration, 3) if source_seek is not None and source_duration is not None else None,
+            "motion": "slow_punch_in_with_horizontal_and_vertical_drift",
+            "fps": FPS,
+            "resolution": f"{W}x{H}",
+        })
+
+    timeline_path = Path(temp_root) / "edit_timeline.json"
+    timeline_path.write_text(json.dumps({
+        "format": "pixelvice_edit_timeline_v1",
+        "duration_seconds": round(duration, 3),
+        "scene_count": len(timeline),
+        "scene_change_interval_seconds": round(scene_duration, 3),
+        "gameplay_scene_count": sum(1 for row in timeline if row["source_file"]),
+        "scenes": timeline,
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
 
     concat_list = Path(temp_root) / "concat.txt"
     concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in segment_paths), encoding="utf-8")
