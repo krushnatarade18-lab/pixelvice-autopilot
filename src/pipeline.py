@@ -259,7 +259,9 @@ def render(topic, script, audio_path):
         "ai_highlight_score": topic.get("ai_highlight_score"),
         "reaction_cues": topic.get("reaction_cues", []),
         "funny_moment_confirmed": False,
-        "human_context_review_required": bool(topic.get("auto_detected_candidate")),
+        "human_context_review_required": topic.get("editor_approved") is not True,
+        "editor_approved": topic.get("editor_approved") is True,
+        "editor_approval_id": topic.get("editor_approval_id", ""),
         "expected_footage_beats": 20 if gameplay_clips else 0,
         "expected_footage_coverage_percent": 83.3 if gameplay_clips else 0
     }, indent=2), encoding="utf-8")
@@ -286,7 +288,9 @@ def render(topic, script, audio_path):
         "ai_highlight_score": topic.get("ai_highlight_score"),
         "reaction_cues": topic.get("reaction_cues", []),
         "funny_moment_confirmed": False,
-        "human_context_review_required": bool(topic.get("auto_detected_candidate"))
+        "human_context_review_required": topic.get("editor_approved") is not True,
+        "editor_approved": topic.get("editor_approved") is True,
+        "editor_approval_id": topic.get("editor_approval_id", "")
     }, indent=2), encoding="utf-8")
 
 
@@ -341,6 +345,11 @@ def main():
                 "UPLOAD BLOCKED: no permission-checked gameplay clip is available. "
                 "The render is retained as an artifact for testing, but it will not be "
                 "published as a creator/gameplay moment."
+            )
+        elif topic.get("editor_approved") is not True or not topic.get("editor_approval_id"):
+            print(
+                "UPLOAD BLOCKED: this exact clip has no recorded human editorial approval. "
+                "Review the candidate and add its candidate_id to editor_approvals.json first."
             )
         else:
             upload_video()
