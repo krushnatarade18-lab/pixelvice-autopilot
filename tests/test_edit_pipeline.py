@@ -11,7 +11,7 @@ class EditPipelineTests(unittest.TestCase):
         self.assertEqual(len(footage_beats), 20)
         self.assertNotIn(1, footage_beats)
         self.assertNotIn(3, footage_beats)
-        self.assertNotIn(23, footage_beats)
+        self.assertNotIn(22, footage_beats)
         self.assertNotIn(24, footage_beats)
 
     def test_timeline_must_have_24_scenes_and_cover_full_video(self):
