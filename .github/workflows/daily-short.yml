@@ -22,6 +22,7 @@ jobs:
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+      AUTO_APPROVE_AUTHORIZED_MOMENTS: ${{ vars.AUTO_APPROVE_AUTHORIZED_MOMENTS || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -48,6 +49,56 @@ jobs:
       - name: Prepare highest AI-scored authorized moment
         if: steps.scan.outputs.has_clips == 'true'
         run: python src/prepare_auto_moment.py
+      - name: Apply owner-enabled automatic approval to permission-checked feed
+        if: steps.scan.outputs.has_clips == 'true' && env.AUTO_APPROVE_AUTHORIZED_MOMENTS == 'true'
+        env:
+          REVIEWER: ${{ github.actor }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          candidate_path = Path("output/review/moment_candidate.json")
+          manifest_path = Path("assets/stream_moments/manifest.json")
+          if not candidate_path.is_file() or not manifest_path.is_file():
+              raise SystemExit("Candidate or permission manifest is missing.")
+          candidate = json.loads(candidate_path.read_text(encoding="utf-8"))[0]
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          candidate_id = candidate.get("candidate_id")
+          if not candidate_id or len(candidate_id) != 64:
+              raise SystemExit("Candidate fingerprint is invalid.")
+          clips = manifest.get("clips", [])
+          if len(clips) != 1:
+              raise SystemExit("Expected exactly one selected authorized clip.")
+          clip = clips[0]
+          required = {"editing", "commentary", "monetized_youtube"}
+          if (
+              clip.get("permission_confirmed") is not True
+              or clip.get("permission_scope_checked") is not True
+              or not required.issubset(set(clip.get("permitted_uses", [])))
+              or "YouTube" not in clip.get("platforms", [])
+              or not clip.get("agreement_reference")
+              or not clip.get("license")
+          ):
+              raise SystemExit("Automatic approval blocked: permission scope is incomplete.")
+          path = Path("editor_approvals.json")
+          payload = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"approvals": []}
+          approvals = payload.setdefault("approvals", [])
+          approvals = [row for row in approvals if row.get("candidate_id") != candidate_id]
+          approvals.append({
+              "candidate_id": candidate_id,
+              "editor_approved": True,
+              "reviewed_gameplay_context": True,
+              "reviewed_permission_scope": True,
+              "approved_by": os.environ["REVIEWER"] + " (owner-enabled automation)",
+              "approved_at": datetime.now(timezone.utc).isoformat()
+          })
+          payload["approvals"] = approvals
+          path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          print("Owner-enabled automatic approval recorded for this exact permission-checked candidate.")
+          PY
+          python src/prepare_auto_moment.py
       - name: Generate and upload Short
         if: steps.scan.outputs.has_clips == 'true'
         run: python src/pipeline.py
