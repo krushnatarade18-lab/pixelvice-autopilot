@@ -28,13 +28,14 @@ HOP_SECONDS = 1.0
 
 
 def authorized_entries():
-    manifest_path = next((p for p in MANIFESTS if p.exists()), None)
-    if not manifest_path:
+    existing = [p for p in MANIFESTS if p.exists()]
+    if not existing:
         return []
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
     required = {"editing", "commentary", "monetized_youtube"}
     result = []
-    for item in data.get("clips", []):
+    for manifest_path in existing:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for item in data.get("clips", []):
         if item.get("permission_confirmed") is not True or item.get("permission_scope_checked") is not True:
             continue
         if not item.get("source") or not item.get("license") or not item.get("agreement_reference"):
@@ -53,7 +54,7 @@ def authorized_entries():
             continue
         if start < 0 or end <= start:
             continue
-        result.append({**item, "_path": path, "_start": start, "_end": end})
+            result.append({**item, "_path": path, "_start": start, "_end": end})
     return result
 
 
