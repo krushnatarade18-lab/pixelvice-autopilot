@@ -5,7 +5,7 @@ A phone-friendly, GitHub Actions-based editor for short international livestream
 ## Editorial format
 - Vertical 1080x1920, approximately 45–60 seconds.
 - Natural US English narration (default voice: en-US-GuyNeural); script explains the context and why the moment matters.
-- 24 editorial beats, with frequent cuts, reframing, punch-in zooms, motion, captions, colour treatment, and original generated transition/impact sound design.
+- 24 editorial beats, with frequent cuts, four alternating camera-motion paths, reframing, animated 180 ms HUD entrances, captions, colour treatment, and original generated transition/impact sound design.
 - A story-led sequence: hook → streamer/context → what happened → reaction → why viewers cared → audience question.
 - Serious moments use a respectful explanatory tone; comedy moments use timing and reaction without humiliating or targeting people.
 - Designed to explain a moment, not simply repost a stream clip.
@@ -126,7 +126,7 @@ Never put credentials in code or chat.
 ## Editable render timeline (new)
 - Every 45–60 second render now exports `output/edit_timeline.json` alongside the MP4, script, metadata and preflight report.
 - The timeline records all 24 scenes with start/end timecodes, headline/caption text, visual type, motion treatment, and exact source in/out timecodes for permission-approved gameplay shots.
-- The renderer applies a gentle punch-in with changing horizontal/vertical drift so adjacent shots do not all feel like the same static crop.
+- The renderer cycles four camera-motion paths (left/right punch-ins and upward/downward drift) so adjacent shots do not all feel like the same static crop. Gameplay HUD captions fade and slide into place over 180 ms; motion and caption treatment are recorded per scene in the editable timeline.
 - Preflight checks that all 24 scenes are present, do not overlap, and cover the full rendered duration. A broken or incomplete timeline blocks a PASS result.
 - Gameplay is used for 20 of the 24 beats when authorized footage exists; the intro/setup and closing beats remain original graphic cards. No unauthorized source is inserted.
 
