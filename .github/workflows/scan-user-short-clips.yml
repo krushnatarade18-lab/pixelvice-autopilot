@@ -1,0 +1,45 @@
+name: Scan User-Supplied Short Clips
+
+on:
+  workflow_dispatch:
+    inputs:
+      clip_seconds:
+        description: Candidate excerpt length
+        required: true
+        type: choice
+        options:
+          - "30"
+          - "60"
+        default: "30"
+
+permissions:
+  contents: read
+
+jobs:
+  scan-short-excerpts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHORT_CLIP_SECONDS: ${{ inputs.clip_seconds }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Validate and rank user-supplied excerpts
+        run: python src/analyze_user_short_clips.py
+      - name: Export 30/60-second candidates with visible creator credit
+        run: python src/export_user_short_candidates.py
+      - name: Save review-only artifacts (no publishing)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixelvice-user-short-review
+          path: output/short_candidates/
+          if-no-files-found: error
+          retention-days: 7
