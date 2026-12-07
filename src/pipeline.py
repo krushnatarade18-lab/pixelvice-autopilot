@@ -299,6 +299,7 @@ def render(topic, script, audio_path):
             gameplay_clips=gameplay_clips,
             output_path=OUT / "pixelvice_short.mp4",
             temp_root=td,
+            narration_script=script,
         )
         timeline_source = Path(td) / "edit_timeline.json"
         if not timeline_source.is_file():
