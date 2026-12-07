@@ -89,9 +89,9 @@ jobs:
           approvals.append({
               "candidate_id": candidate_id,
               "editor_approved": True,
-              "reviewed_gameplay_context": True,
-              "reviewed_permission_scope": True,
-              "approved_by": os.environ["REVIEWER"] + " (owner-enabled automation)",
+              "automated_policy_approval": True,
+              "approval_policy": "OWNER_ENABLED_AUTHORIZED_FEED_ONLY",
+              "approved_by": os.environ["REVIEWER"] + " (owner-enabled automated policy)",
               "approved_at": datetime.now(timezone.utc).isoformat()
           })
           payload["approvals"] = approvals
