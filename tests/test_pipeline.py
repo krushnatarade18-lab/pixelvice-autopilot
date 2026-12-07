@@ -410,5 +410,66 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(accepted), 10)
 
 
+    def test_youtube_history_lookup_recovers_existing_moment(self):
+        from src.pipeline import find_existing_youtube_moment
+
+        class Request:
+            def __init__(self, value):
+                self.value = value
+            def execute(self):
+                return self.value
+
+        class FakeYouTube:
+            def channels(self):
+                return self
+            def playlistItems(self):
+                return self
+            def videos(self):
+                return self
+            def list(self, **kwargs):
+                if kwargs.get("mine"):
+                    return Request({"items": [{
+                        "contentDetails": {"relatedPlaylists": {"uploads": "uploads123"}}
+                    }]})
+                if kwargs.get("playlistId"):
+                    return Request({"items": [{
+                        "contentDetails": {"videoId": "existing123"}
+                    }]})
+                return Request({"items": [{
+                    "id": "existing123",
+                    "snippet": {"description": "Short [pixelvice-moment:" + "c" * 64 + "]"}
+                }]})
+
+        result = find_existing_youtube_moment(FakeYouTube(), "c" * 64)
+        self.assertEqual(result["id"], "existing123")
+
+    def test_youtube_history_lookup_returns_none_for_new_moment(self):
+        from src.pipeline import find_existing_youtube_moment
+
+        class Request:
+            def __init__(self, value):
+                self.value = value
+            def execute(self):
+                return self.value
+
+        class FakeYouTube:
+            def channels(self):
+                return self
+            def playlistItems(self):
+                return self
+            def videos(self):
+                return self
+            def list(self, **kwargs):
+                if kwargs.get("mine"):
+                    return Request({"items": [{
+                        "contentDetails": {"relatedPlaylists": {"uploads": "uploads123"}}
+                    }]})
+                if kwargs.get("playlistId"):
+                    return Request({"items": []})
+                return Request({"items": []})
+
+        self.assertIsNone(find_existing_youtube_moment(FakeYouTube(), "d" * 64))
+
+
 if __name__ == "__main__":
     unittest.main()
