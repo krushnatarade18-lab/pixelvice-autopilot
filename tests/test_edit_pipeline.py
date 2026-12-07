@@ -1,7 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 from src.pipeline import validate_edit_timeline
-from src.shorts_edit import uses_gameplay
+from src.shorts_edit import uses_gameplay, validate_gameplay_source
 
 
 class EditPipelineTests(unittest.TestCase):
@@ -14,6 +16,30 @@ class EditPipelineTests(unittest.TestCase):
         self.assertNotIn(22, footage_beats)
         self.assertNotIn(24, footage_beats)
 
+    def test_gameplay_source_requires_video_stream(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "clip.mp4"
+            path.write_bytes(b"test")
+            clip = {"path": path, "start_seconds": 0, "end_seconds": 5}
+            with self.assertRaisesRegex(ValueError, "no video stream"):
+                validate_gameplay_source(clip, {"streams": [{"codec_type": "audio"}], "format": {"duration": "10"}})
+
+    def test_gameplay_source_rejects_timecodes_beyond_media_duration(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "clip.mp4"
+            path.write_bytes(b"test")
+            clip = {"path": path, "start_seconds": 8, "end_seconds": 12}
+            info = {"streams": [{"codec_type": "video"}], "format": {"duration": "10"}}
+            with self.assertRaisesRegex(ValueError, "exceed the source media duration"):
+                validate_gameplay_source(clip, info)
+
+    def test_gameplay_source_accepts_valid_media_and_returns_duration(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "clip.mp4"
+            path.write_bytes(b"test")
+            clip = {"path": path, "start_seconds": 2, "end_seconds": 8}
+            info = {"streams": [{"codec_type": "video"}], "format": {"duration": "10"}}
+            self.assertEqual(validate_gameplay_source(clip, info), 10.0)
     def test_timeline_must_have_24_scenes_and_cover_full_video(self):
         scenes = [
             {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2}
