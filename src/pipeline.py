@@ -278,7 +278,7 @@ def render(topic, script, audio_path):
             raise RuntimeError("Render failed: editor did not produce its scene timeline.")
         shutil.copyfile(timeline_source, OUT / "edit_timeline.json")
     probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,r_frame_rate,sample_rate,channels,duration",
          "-show_entries", "format=duration", "-of", "json", str(OUT / "pixelvice_short.mp4")],
         check=True, capture_output=True, text=True
     )
