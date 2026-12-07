@@ -3,10 +3,20 @@ import unittest
 from pathlib import Path
 
 from src.pipeline import validate_edit_timeline, validate_render_media
-from src.shorts_edit import motion_preset_for_scene, uses_gameplay, validate_gameplay_source
+from src.shorts_edit import motion_preset_for_scene, split_narration_captions, uses_gameplay, validate_gameplay_source
 
 
 class EditPipelineTests(unittest.TestCase):
+    def test_narration_captions_preserve_script_words_in_order(self):
+        script = " ".join(f"word{i}" for i in range(120))
+        chunks = split_narration_captions(script, 24)
+        self.assertEqual(len(chunks), 24)
+        self.assertEqual(" ".join(chunks).split(), script.split())
+        lengths = [len(chunk.split()) for chunk in chunks]
+        self.assertLessEqual(max(lengths) - min(lengths), 1)
+
+    def test_narration_captions_skip_too_short_scripts(self):
+        self.assertEqual(split_narration_captions("Only a few words", 24), [])
     def test_gameplay_coverage_keeps_intro_and_outro_cards(self):
         total = 24
         footage_beats = [i for i in range(1, total + 1) if uses_gameplay(i, total, True)]
