@@ -116,6 +116,13 @@ Never put credentials in code or chat.
 - The daily workflow downloads the latest scan artifact, selects the highest AI-scored window, prepares transcript-aware narration, renders a 45–60 second vertical Short with rapid cuts/zoom/captions/original SFX, and runs the media/permission preflight. It does not claim the candidate is funny.
 - The daily workflow checks the latest successful scan artifact first. If no permission-checked gameplay clip exists, it skips rendering and upload rather than creating a graphics-only placeholder. If an authorized clip exists, it renders the Short and uploads as **private** by default when OAuth secrets are configured. Public publishing requires setting `PUBLISH_MODE=public`; review output and platform compliance first.
 
+## Editable render timeline (new)
+- Every 45–60 second render now exports `output/edit_timeline.json` alongside the MP4, script, metadata and preflight report.
+- The timeline records all 24 scenes with start/end timecodes, headline/caption text, visual type, motion treatment, and exact source in/out timecodes for permission-approved gameplay shots.
+- The renderer applies a gentle punch-in with changing horizontal/vertical drift so adjacent shots do not all feel like the same static crop.
+- Preflight checks that all 24 scenes are present, do not overlap, and cover the full rendered duration. A broken or incomplete timeline blocks a PASS result.
+- Gameplay is used for 20 of the 24 beats when authorized footage exists; the intro/setup and closing beats remain original graphic cards. No unauthorized source is inserted.
+
 ## Render smoke test (new)
 - Run **Actions → Pixelvice Render Smoke Test → Run workflow** to test the complete editor without requiring a creator feed or YouTube credentials.
 - This workflow renders an original graphics-only demonstration, then verifies that the MP4 is non-empty, contains both video and audio streams, and is 45–65 seconds long. Upload is forcibly disabled.
