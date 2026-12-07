@@ -48,6 +48,12 @@ This is an editorial starter list, not a claim that these are the definitive glo
 - Every selected candidate remains subject to a human context check before publishing. Public channel discovery and a creator watchlist do not grant permission to reuse footage.
 - The creator watchlist defaults every third-party creator's reuse permission to `unknown`; being watched or discovered never implies permission.
 
+## Human approval gate (required before upload)
+- AI-selected clips are pending review by default. The upload guard requires editor approval and a non-empty approval ID for the exact selected candidate; creator permission alone is not editorial approval.
+- The preparation script prints a SHA-256 candidate ID tied to the exact source file bytes, selected timecodes, and permission agreement reference.
+- To approve, add that exact ID to editor_approvals.json with editor_approved=true, reviewed_gameplay_context=true, reviewed_permission_scope=true, an approved_by reviewer label, and an ISO-8601 approved_at timestamp. Commit the approval file.
+- If footage, timecodes, or the agreement reference changes, the ID changes and must be reviewed again.
+
 ## Add an editor-reviewed moment
 1. Add a short vertical or landscape source clip to `assets/stream_moments/`.
 2. Add its path and rights details to `assets/stream_moments/manifest.json`, using `manifest.example.json`.
