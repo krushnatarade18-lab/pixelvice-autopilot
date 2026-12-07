@@ -457,7 +457,7 @@ def upload_video():
         "render_file": "pixelvice_short.mp4",
         "render_bytes": video_path.stat().st_size
     })
-    (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\\n", encoding="utf-8")
+    (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     print("YouTube upload verified:", video_id, "| privacy:", receipt["privacy_status"])
     return receipt
 
