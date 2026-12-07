@@ -26,15 +26,18 @@ def approved_candidate_ids():
     if not APPROVALS.exists():
         return set()
     payload = json.loads(APPROVALS.read_text(encoding="utf-8"))
-    return {
-        item["candidate_id"] for item in payload.get("approvals", [])
-        if item.get("editor_approved") is True
-        and item.get("reviewed_gameplay_context") is True
-        and item.get("reviewed_permission_scope") is True
-        and item.get("candidate_id")
-        and item.get("approved_by")
-        and item.get("approved_at")
-    }
+    auto_policy_enabled = os.getenv("AUTO_APPROVE_AUTHORIZED_MOMENTS", "false").lower() == "true"
+    approved = set()
+    for item in payload.get("approvals", []):
+        valid_record = bool(item.get("candidate_id") and item.get("approved_by") and item.get("approved_at"))
+        human_review = (
+            item.get("reviewed_gameplay_context") is True
+            and item.get("reviewed_permission_scope") is True
+        )
+        owner_policy = item.get("automated_policy_approval") is True and auto_policy_enabled
+        if item.get("editor_approved") is True and valid_record and (human_review or owner_policy):
+            approved.add(item["candidate_id"])
+    return approved
 
 
 def _duration(path):
@@ -114,6 +117,13 @@ def prepare():
         "candidate_id": candidate_id,
         "editor_approved": editor_approved,
         "editor_approval_id": candidate_id if editor_approved else "",
+        "approval_mode": (
+            "OWNER_ENABLED_AUTOMATED_POLICY"
+            if editor_approved and any(
+                row.get("candidate_id") == candidate_id and row.get("automated_policy_approval") is True
+                for row in json.loads(APPROVALS.read_text(encoding="utf-8")).get("approvals", [])
+            ) else ("HUMAN_REVIEW" if editor_approved else "PENDING_HUMAN_REVIEW")
+        ),
         "human_review_required": not editor_approved
     }]
     TOPIC.write_text(json.dumps(topic_payload, indent=2), encoding="utf-8")
