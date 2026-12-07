@@ -91,6 +91,15 @@ Never put credentials in code or chat.
 - Uploads remain private by default. A green render or a synthetic CI smoke test is not evidence that a real creator-authorized Short was uploaded.
 - Phase 4 is not complete until workflow-level publishing tests, duplicate/retry safeguards, and a real private upload using a permission-authorized source are verified. No real upload is triggered by code changes.
 
+## Phase 4 publishing reliability (in progress)
+- YouTube uploads use resumable 8 MiB chunks and retry transient server-side HTTP errors (500/502/503/504) with bounded backoff.
+- After YouTube returns a video ID, the pipeline verifies the video exists, the title matches generated metadata, the privacy setting matches `PUBLISH_MODE`, and YouTube reports an accepted upload state.
+- Only a verified upload produces `output/upload_receipt.json`. The receipt records the video ID, title, privacy/upload status, content fingerprint, verification time, and render size.
+- The daily workflow persists verified content fingerprints in `state/published_moments.json`. A repeated candidate fingerprint is skipped rather than uploaded again. The workflow commits this state only after the pipeline succeeds.
+- Uploads remain private by default. A render or synthetic CI smoke test is not evidence that a real authorized creator clip was uploaded.
+- Phase 4 remains incomplete until the daily workflow, authorized-source feed, and a real private upload are verified end to end.
+
+
 ## Current limitations
 - YouTube public livestream discovery is implemented as a metadata-only workflow. It needs a YouTube Data API key (`YOUTUBE_DATA_API_KEY`) and the configured creator watchlist/keywords. It does not download videos or automatically decide which moment is funny/viral.
 - Twitch discovery and automatic VOD timestamp extraction are not implemented. YouTube video-level ranking and a human timestamp-review queue are implemented.
