@@ -123,7 +123,7 @@ Never put credentials or private feed URLs in code or chat.
   }
 ]
 ```
-- It captures up to 90 seconds from at most five feeds per run, every 15 minutes, then scans approved capture files for high-energy 2-second windows. Captured media and candidate timestamps are stored as a one-day Actions artifact.
+- It captures up to 90 seconds from at most ten feeds per run, every 15 minutes, then scans approved capture files for high-energy 2-second windows. Captured media and candidate timestamps are stored as a one-day Actions artifact.
 - This uses direct feeds supplied by the rightsholder. A YouTube watch URL, Twitch channel URL, or public stream page is not a direct ingest feed; the creator must supply an authorized feed/recording endpoint. The workflow does not scrape platform pages or bypass download controls.
 - The AI detector now scores **every two-second window** after one transcript pass, combining time-aligned reaction-language cues with audio energy. It ranks by the combined score (not loudness alone) and suppresses adjacent overlapping picks before saving the best review candidates. Tests cover reaction phrases outranking noise-only peaks, overlap suppression, transcript time alignment, and the rule that AI never confirms a moment is funny.
 - The daily workflow downloads the latest scan artifact, selects the highest AI-scored window, prepares transcript-aware narration, renders a 45–60 second vertical Short with rapid cuts/zoom/captions/original SFX, and runs the media/permission preflight. It does not claim the candidate is funny.
