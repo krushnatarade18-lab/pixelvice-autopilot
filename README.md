@@ -127,7 +127,7 @@ Never put credentials in code or chat.
 - Every 45–60 second render now exports `output/edit_timeline.json` alongside the MP4, script, metadata and preflight report.
 - The timeline records all 24 scenes with start/end timecodes, headline/caption text, visual type, motion treatment, and exact source in/out timecodes for permission-approved gameplay shots.
 - The renderer cycles four camera-motion paths (left/right punch-ins and upward/downward drift) so adjacent shots do not all feel like the same static crop. Gameplay HUD captions fade and slide into place over 180 ms; motion and caption treatment are recorded per scene in the editable timeline.
-- Preflight checks that all 24 scenes are present, do not overlap, and cover the full rendered duration. A broken or incomplete timeline blocks a PASS result.
+- Preflight checks that all 24 scenes are present, sequentially numbered, do not overlap, use a supported camera-motion preset and known visual type, and cover the full rendered duration. Every gameplay scene must carry valid source in/out timecodes and an agreement reference. A broken or incomplete timeline blocks a PASS result.
 - Gameplay is used for 20 of the 24 beats when authorized footage exists; the intro/setup and closing beats remain original graphic cards. No unauthorized source is inserted.
 
 ## Render smoke test (new)
