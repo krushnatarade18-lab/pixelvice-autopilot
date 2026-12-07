@@ -415,32 +415,36 @@ def content_fingerprint(topic):
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
-def find_existing_upload(youtube, fingerprint):
-    """Search up to 250 recent channel uploads for this exact moment."""
-    channel = youtube.channels().list(part="contentDetails", mine=True).execute()
-    items = channel.get("items", [])
-    if not items:
-        raise RuntimeError("Duplicate check failed: authenticated YouTube channel was not returned.")
-    uploads_id = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
-    page_token = None
-    for _ in range(5):
-        page = youtube.playlistItems().list(
-            part="contentDetails", playlistId=uploads_id, maxResults=50,
-            pageToken=page_token
-        ).execute()
-        ids = [row.get("contentDetails", {}).get("videoId") for row in page.get("items", [])]
-        ids = [value for value in ids if value]
-        if ids:
-            videos = youtube.videos().list(part="snippet,status", id=",".join(ids)).execute()
-            marker = f"[pixelvice-moment:{fingerprint}]"
-            for item in videos.get("items", []):
-                description = item.get("snippet", {}).get("description", "")
-                if marker in description:
-                    return item
-        page_token = page.get("nextPageToken")
-        if not page_token:
-            break
-    return None
+
+def published_state_path():
+    return ROOT / "state" / "published_moments.json"
+
+
+def load_published_state():
+    path = published_state_path()
+    if not path.exists():
+        return {"published": []}
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict) or not isinstance(payload.get("published"), list):
+        raise RuntimeError("Published-moment state file is invalid.")
+    return payload
+
+
+def record_published_moment(fingerprint, receipt):
+    path = published_state_path()
+    payload = load_published_state()
+    if any(row.get("content_fingerprint") == fingerprint for row in payload["published"]):
+        return False
+    payload["published"].append({
+        "content_fingerprint": fingerprint,
+        "video_id": receipt["video_id"],
+        "title": receipt["title"],
+        "privacy_status": receipt["privacy_status"],
+        "verified_at_utc": receipt["verified_at_utc"]
+    })
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return True
 
 
 def upload_video():
@@ -476,20 +480,23 @@ def upload_video():
     video_path = OUT / "pixelvice_short.mp4"
     if not video_path.is_file() or video_path.stat().st_size == 0:
         raise RuntimeError("YouTube upload blocked: rendered MP4 is missing or empty.")
-    existing = find_existing_upload(youtube, fingerprint)
-    if existing:
-        existing_id = existing.get("id")
-        verification = youtube.videos().list(part="snippet,status", id=existing_id).execute()
-        receipt = validate_upload_verification(existing_id, verification)
-        receipt.update({
+    state = load_published_state()
+    previous = next((row for row in state["published"] if row.get("content_fingerprint") == fingerprint), None)
+    if previous:
+        receipt = {
+            "video_id": previous["video_id"],
+            "title": previous["title"],
+            "privacy_status": previous["privacy_status"],
+            "upload_status": "already_published",
+            "verified": True,
             "duplicate_prevented": True,
             "content_fingerprint": fingerprint,
-            "verified_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "verified_at_utc": previous["verified_at_utc"],
             "render_file": "pixelvice_short.mp4",
             "render_bytes": video_path.stat().st_size
-        })
-        (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\\n", encoding="utf-8")
-        print("Duplicate prevented; existing verified upload reused:", existing_id)
+        }
+        (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        print("Duplicate prevented using persistent published-moment state:", previous["video_id"])
         return receipt
 
     media = MediaFileUpload(str(video_path), mimetype="video/mp4", resumable=True, chunksize=8 * 1024 * 1024)
@@ -523,6 +530,7 @@ def upload_video():
         "render_bytes": video_path.stat().st_size
     })
     (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    record_published_moment(fingerprint, receipt)
     print("YouTube upload verified:", video_id, "| privacy:", receipt["privacy_status"])
     return receipt
 
