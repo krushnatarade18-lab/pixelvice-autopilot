@@ -345,6 +345,7 @@ def render(topic, script, audio_path):
     (OUT / "script.txt").write_text(script, encoding="utf-8")
     (OUT / "metadata.json").write_text(json.dumps({
         "title": topic["title"] + " | Pixelvice Gaming Moments #Shorts",
+        "content_fingerprint": content_fingerprint(topic),
         "description": (
             f"Original commentary and analysis about {topic.get('game', 'gaming')} and international livestream culture. "
             "Edited with fast cuts, captions, reframing and original sound design. "
@@ -399,6 +400,48 @@ def validate_upload_verification(video_id, response):
     }
 
 
+
+def content_fingerprint(topic):
+    """Stable idempotency key for one detected moment."""
+    import hashlib
+    explicit = str(topic.get("candidate_id", "")).strip()
+    if explicit:
+        return explicit
+    identity = "|".join(str(topic.get(key, "")) for key in (
+        "title", "creator_name", "game", "transcript_excerpt",
+        "candidate_audio_energy_dbfs"
+    ))
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def find_existing_upload(youtube, fingerprint):
+    """Search up to 250 recent channel uploads for this exact moment."""
+    channel = youtube.channels().list(part="contentDetails", mine=True).execute()
+    items = channel.get("items", [])
+    if not items:
+        raise RuntimeError("Duplicate check failed: authenticated YouTube channel was not returned.")
+    uploads_id = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+    page_token = None
+    for _ in range(5):
+        page = youtube.playlistItems().list(
+            part="contentDetails", playlistId=uploads_id, maxResults=50,
+            pageToken=page_token
+        ).execute()
+        ids = [row.get("contentDetails", {}).get("videoId") for row in page.get("items", [])]
+        ids = [value for value in ids if value]
+        if ids:
+            videos = youtube.videos().list(part="snippet,status", id=",".join(ids)).execute()
+            marker = f"[pixelvice-moment:{fingerprint}]"
+            for item in videos.get("items", []):
+                description = item.get("snippet", {}).get("description", "")
+                if marker in description:
+                    return item
+        page_token = page.get("nextPageToken")
+        if not page_token:
+            break
+    return None
+
+
 def upload_video():
     required = ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"]
     missing = [k for k in required if not os.getenv(k)]
@@ -420,8 +463,11 @@ def upload_video():
     )
     youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
     meta = json.loads((OUT / "metadata.json").read_text(encoding="utf-8"))
+    fingerprint = meta.get("content_fingerprint") or hashlib.sha256(meta["title"].encode("utf-8")).hexdigest()
+    marker = f"[pixelvice-moment:{fingerprint}]"
     body = {
-        "snippet": {"title": meta["title"][:100], "description": meta["description"],
+        "snippet": {"title": meta["title"][:100],
+                    "description": meta["description"] + "\\n\\n" + marker,
                     "tags": meta["tags"], "categoryId": "20"},
         "status": {"privacyStatus": "public" if PUBLISH_MODE == "public" else "private",
                    "selfDeclaredMadeForKids": False}
@@ -429,6 +475,22 @@ def upload_video():
     video_path = OUT / "pixelvice_short.mp4"
     if not video_path.is_file() or video_path.stat().st_size == 0:
         raise RuntimeError("YouTube upload blocked: rendered MP4 is missing or empty.")
+    existing = find_existing_upload(youtube, fingerprint)
+    if existing:
+        existing_id = existing.get("id")
+        verification = youtube.videos().list(part="snippet,status", id=existing_id).execute()
+        receipt = validate_upload_verification(existing_id, verification)
+        receipt.update({
+            "duplicate_prevented": True,
+            "content_fingerprint": fingerprint,
+            "verified_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "render_file": "pixelvice_short.mp4",
+            "render_bytes": video_path.stat().st_size
+        })
+        (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\\n", encoding="utf-8")
+        print("Duplicate prevented; existing verified upload reused:", existing_id)
+        return receipt
+
     media = MediaFileUpload(str(video_path), mimetype="video/mp4", resumable=True, chunksize=8 * 1024 * 1024)
     request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
     response = None
@@ -453,6 +515,8 @@ def upload_video():
     verification = youtube.videos().list(part="snippet,status", id=video_id).execute()
     receipt = validate_upload_verification(video_id, verification)
     receipt.update({
+        "duplicate_prevented": False,
+        "content_fingerprint": fingerprint,
         "verified_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
         "render_file": "pixelvice_short.mp4",
         "render_bytes": video_path.stat().st_size
