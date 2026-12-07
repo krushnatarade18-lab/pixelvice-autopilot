@@ -4,7 +4,7 @@ A phone-friendly, GitHub Actions-based editor for short international livestream
 
 ## Editorial format
 - Vertical 1080x1920, approximately 45–60 seconds.
-- Natural US English narration (default voice: en-US-GuyNeural); script explains the context and why the moment matters.
+- Natural US English narration (default voice: en-US-GuyNeural); narration is high-pass filtered, compressed and loudness-normalized, with original SFX automatically ducked beneath speech.
 - 24 editorial beats, with frequent cuts, four alternating camera-motion paths, reframing, animated 180 ms HUD entrances, captions, colour treatment, and original generated transition/impact sound design.
 - A story-led sequence: hook → streamer/context → what happened → reaction → why viewers cared → audience question.
 - Serious moments use a respectful explanatory tone; comedy moments use timing and reaction without humiliating or targeting people.
@@ -120,14 +120,14 @@ Never put credentials in code or chat.
 - CI now performs a real FFmpeg render smoke test (not just mocked unit tests): it creates a temporary 45-second test voice track, renders a 24-scene vertical MP4, and verifies the resulting audio/video streams, dimensions, frame rate, duration, and timeline.
 - Authorized gameplay files are probed with FFprobe before editing; sources without a video stream, missing files, invalid time ranges, or clip end timecodes beyond the real media duration are rejected.
 - The exported edit timeline records only the source filename plus creator/agreement references, not a machine-specific absolute filesystem path.
-- Final MP4 preflight verifies both audio and video streams, 1080x1920 dimensions, 25 FPS, a valid audio sample rate/channel count, a 45–60 second duration, and audio coverage across the video.
+- Final MP4 preflight verifies both audio and video streams, 1080x1920 dimensions, 25 FPS, a valid audio sample rate/channel count, a 45–60 second duration, and audio coverage across the video. Narration is normalized to a consistent target loudness; generated transition/impact effects are sidechain-ducked while speech is active to protect intelligibility.
 - The measured gameplay-scene percentage is written to the render reports rather than assuming a fixed percentage.
 
 ## Editable render timeline (new)
 - Every 45–60 second render now exports `output/edit_timeline.json` alongside the MP4, script, metadata and preflight report.
 - The timeline records all 24 scenes with start/end timecodes, headline/caption text, visual type, motion treatment, and exact source in/out timecodes for permission-approved gameplay shots.
 - The renderer cycles four camera-motion paths (left/right punch-ins and upward/downward drift) so adjacent shots do not all feel like the same static crop. Gameplay HUD captions fade and slide into place over 180 ms; motion and caption treatment are recorded per scene in the editable timeline.
-- Preflight checks that all 24 scenes are present, sequentially numbered, do not overlap, use a supported camera-motion preset and known visual type, and cover the full rendered duration. Every gameplay scene must carry valid source in/out timecodes and an agreement reference. A broken or incomplete timeline blocks a PASS result.
+- Preflight checks that all 24 scenes are present, sequentially numbered, do not overlap, use a supported camera-motion preset and known visual type, and cover the full rendered duration. Gameplay visual types must have a source filename; original graphic scenes must not reference footage. Every gameplay scene must carry valid source in/out timecodes and an agreement reference. It also checks the declared gameplay-scene count and rejects local absolute paths in the exported timeline. A broken or incomplete timeline blocks a PASS result.
 - Gameplay is used for 20 of the 24 beats when authorized footage exists; the intro/setup and closing beats remain original graphic cards. No unauthorized source is inserted.
 
 ## Render smoke test (new)
