@@ -1,0 +1,63 @@
+name: Pixelvice Render Smoke Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pixelvice-render-smoke
+  cancel-in-progress: false
+
+jobs:
+  render-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SKIP_UPLOAD: "true"
+      PUBLISH_MODE: "private"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Render original graphics-only demo (upload disabled)
+        run: python src/pipeline.py
+      - name: Verify MP4 has video, audio and Shorts duration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s output/pixelvice_short.mp4
+          VIDEO_STREAMS=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 output/pixelvice_short.mp4)
+          AUDIO_STREAMS=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 output/pixelvice_short.mp4)
+          DURATION=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 output/pixelvice_short.mp4)
+          test "$VIDEO_STREAMS" = "video"
+          test "$AUDIO_STREAMS" = "audio"
+          python -c "d=float('$DURATION'); assert 45 <= d <= 65, f'Unexpected duration: {d}'"
+          echo "PASS: MP4 contains video and audio; duration=${DURATION}s"
+      - name: Upload smoke-test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixelvice-render-smoke-test
+          path: |
+            output/pixelvice_short.mp4
+            output/preflight.json
+            output/metadata.json
+            output/script.txt
+          if-no-files-found: warn
+          retention-days: 7
