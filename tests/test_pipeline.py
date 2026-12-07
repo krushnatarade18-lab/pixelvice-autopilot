@@ -231,6 +231,45 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(queue[0]["permission_scope_checked"])
         self.assertIn("written permission", queue[0]["hold_reason"])
 
+    def test_automated_policy_approval_requires_explicit_owner_opt_in(self):
+        import os
+        from src import prepare_auto_moment as preparation
+        with tempfile.TemporaryDirectory() as td:
+            approvals = Path(td) / "editor_approvals.json"
+            approvals.write_text(json.dumps({"approvals": [{
+                "candidate_id": "a" * 64,
+                "editor_approved": True,
+                "automated_policy_approval": True,
+                "approved_by": "owner-enabled policy",
+                "approved_at": "2026-12-07T00:00:00Z"
+            }]}), encoding="utf-8")
+            with patch.object(preparation, "APPROVALS", approvals), patch.dict(
+                os.environ, {"AUTO_APPROVE_AUTHORIZED_MOMENTS": "false"}
+            ):
+                self.assertNotIn("a" * 64, preparation.approved_candidate_ids())
+            with patch.object(preparation, "APPROVALS", approvals), patch.dict(
+                os.environ, {"AUTO_APPROVE_AUTHORIZED_MOMENTS": "true"}
+            ):
+                self.assertIn("a" * 64, preparation.approved_candidate_ids())
+
+    def test_human_approval_does_not_require_automatic_policy_flag(self):
+        import os
+        from src import prepare_auto_moment as preparation
+        with tempfile.TemporaryDirectory() as td:
+            approvals = Path(td) / "editor_approvals.json"
+            approvals.write_text(json.dumps({"approvals": [{
+                "candidate_id": "b" * 64,
+                "editor_approved": True,
+                "reviewed_gameplay_context": True,
+                "reviewed_permission_scope": True,
+                "approved_by": "human reviewer",
+                "approved_at": "2026-12-07T00:00:00Z"
+            }]}), encoding="utf-8")
+            with patch.object(preparation, "APPROVALS", approvals), patch.dict(
+                os.environ, {"AUTO_APPROVE_AUTHORIZED_MOMENTS": "false"}
+            ):
+                self.assertIn("b" * 64, preparation.approved_candidate_ids())
+
     def test_audio_energy_detector_ranks_louder_windows(self):
         from src.analyze_authorized_clips import _rms_samples
         quiet = _rms_samples([10, -10, 10, -10])
