@@ -117,6 +117,7 @@ Never put credentials in code or chat.
 - The daily workflow checks the latest successful scan artifact first. If no permission-checked gameplay clip exists, it skips rendering and upload rather than creating a graphics-only placeholder. If an authorized clip exists, it renders the Short and uploads as **private** by default when OAuth secrets are configured. Public publishing requires setting `PUBLISH_MODE=public`; review output and platform compliance first.
 
 ## Phase 3 render-quality gates
+- CI now performs a real FFmpeg render smoke test (not just mocked unit tests): it creates a temporary 45-second test voice track, renders a 24-scene vertical MP4, and verifies the resulting audio/video streams, dimensions, frame rate, duration, and timeline.
 - Authorized gameplay files are probed with FFprobe before editing; sources without a video stream, missing files, invalid time ranges, or clip end timecodes beyond the real media duration are rejected.
 - The exported edit timeline records only the source filename plus creator/agreement references, not a machine-specific absolute filesystem path.
 - Final MP4 preflight verifies both audio and video streams, 1080x1920 dimensions, 25 FPS, a valid audio sample rate/channel count, a 45–60 second duration, and audio coverage across the video.
