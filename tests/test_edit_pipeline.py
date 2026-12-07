@@ -9,26 +9,26 @@ from src.shorts_edit import motion_preset_for_scene, split_narration_captions, u
 class EditPipelineTests(unittest.TestCase):
     def test_narration_captions_preserve_script_words_in_order(self):
         script = " ".join(f"word{i}" for i in range(120))
-        chunks = split_narration_captions(script, 24)
-        self.assertEqual(len(chunks), 24)
+        chunks = split_narration_captions(script, 32)
+        self.assertEqual(len(chunks), 32)
         self.assertEqual(" ".join(chunks).split(), script.split())
         lengths = [len(chunk.split()) for chunk in chunks]
         self.assertLessEqual(max(lengths) - min(lengths), 1)
 
     def test_narration_captions_skip_too_short_scripts(self):
-        self.assertEqual(split_narration_captions("Only a few words", 24), [])
+        self.assertEqual(split_narration_captions("Only a few words", 32), [])
     def test_gameplay_coverage_keeps_intro_and_outro_cards(self):
-        total = 24
+        total = 32
         footage_beats = [i for i in range(1, total + 1) if uses_gameplay(i, total, True)]
-        self.assertEqual(len(footage_beats), 20)
+        self.assertEqual(len(footage_beats), 28)
         self.assertNotIn(1, footage_beats)
         self.assertNotIn(3, footage_beats)
-        self.assertNotIn(22, footage_beats)
-        self.assertNotIn(24, footage_beats)
+        self.assertNotIn(30, footage_beats)
+        self.assertNotIn(32, footage_beats)
 
     def test_camera_motion_cycles_through_four_distinct_presets(self):
-        presets = [motion_preset_for_scene(i) for i in range(1, 25)]
-        self.assertEqual(set(presets), {"punch_in_left", "punch_in_right", "drift_up", "drift_down"})
+        presets = [motion_preset_for_scene(i) for i in range(1, 33)]
+        self.assertEqual(set(presets), {"punch_in_left", "punch_in_right", "punch_out_left", "punch_out_right"})
         self.assertEqual(presets[:4], presets[4:8])
 
     def test_gameplay_source_requires_video_stream(self):
@@ -80,89 +80,89 @@ class EditPipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "audio does not cover"):
             validate_render_media(info)
 
-    def test_timeline_must_have_24_scenes_and_cover_full_video(self):
+    def test_timeline_must_have_32_scenes_and_cover_full_video(self):
         scenes = [
-            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2, "motion": "punch_in_left", "visual_type": "original_motion_graphic"}
-            for i in range(1, 25)
+            {"scene": i, "start_seconds": (i - 1) * 1.5, "end_seconds": i * 1.5, "motion": "punch_in_left", "visual_type": "original_motion_graphic", "hook": i == 1}
+            for i in range(1, 33)
         ]
-        timeline = {"scene_count": 24, "scenes": scenes}
-        self.assertEqual(len(validate_edit_timeline(timeline, 48.0)), 24)
+        timeline = {"scene_count": 32, "scenes": scenes}
+        self.assertEqual(len(validate_edit_timeline(timeline, 48.0)), 32)
 
     def test_timeline_rejects_missing_scenes(self):
-        timeline = {"scene_count": 23, "scenes": [
-            {"scene": i + 1, "start_seconds": i * 2, "end_seconds": (i + 1) * 2, "motion": "punch_in_left", "visual_type": "original_motion_graphic"}
-            for i in range(23)
+        timeline = {"scene_count": 31, "scenes": [
+            {"scene": i + 1, "start_seconds": i * 1.5, "end_seconds": (i + 1) * 1.5, "motion": "punch_in_left", "visual_type": "original_motion_graphic", "hook": i == 0}
+            for i in range(31)
         ]}
-        with self.assertRaisesRegex(RuntimeError, "24 timed editorial scenes"):
-            validate_edit_timeline(timeline, 46.0)
+        with self.assertRaisesRegex(RuntimeError, "32 timed editorial scenes"):
+            validate_edit_timeline(timeline, 46.5)
 
     def test_timeline_rejects_gaps_and_overlaps(self):
-        gap = {"scene_count": 24, "scenes": [
-            {"scene": i + 1, "start_seconds": i * 2 + (0.2 if i else 0), "end_seconds": (i + 1) * 2, "motion": "punch_in_left", "visual_type": "original_motion_graphic"}
-            for i in range(24)
+        gap = {"scene_count": 32, "scenes": [
+            {"scene": i + 1, "start_seconds": i * 1.5 + (0.2 if i else 0), "end_seconds": (i + 1) * 1.5, "motion": "punch_in_left", "visual_type": "original_motion_graphic", "hook": i == 0}
+            for i in range(32)
         ]}
         with self.assertRaisesRegex(RuntimeError, "invalid or overlapping"):
-            validate_edit_timeline(gap, 48.2)
+            validate_edit_timeline(gap, 48.0)
 
     def test_timeline_rejects_scene_without_motion_preset(self):
         scenes = [
-            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
+            {"scene": i, "start_seconds": (i - 1) * 1.5, "end_seconds": i * 1.5,
              "motion": "unknown" if i == 4 else "punch_in_left",
-             "visual_type": "original_motion_graphic"}
-            for i in range(1, 25)
+             "visual_type": "original_motion_graphic", "hook": i == 1}
+            for i in range(1, 33)
         ]
         with self.assertRaisesRegex(RuntimeError, "camera-motion preset"):
-            validate_edit_timeline({"scene_count": 24, "scenes": scenes}, 48.0)
+            validate_edit_timeline({"scene_count": 32, "scenes": scenes}, 48.0)
 
     def test_timeline_requires_agreement_reference_for_gameplay(self):
         scenes = [
-            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
+            {"scene": i, "start_seconds": (i - 1) * 1.5, "end_seconds": i * 1.5,
              "motion": "punch_in_left", "visual_type": "authorized_gameplay_with_hud",
-             "source_file": "clip.mp4", "source_in_seconds": 1, "source_out_seconds": 3}
-            for i in range(1, 25)
+             "source_file": "clip.mp4", "source_in_seconds": 1, "source_out_seconds": 3, "hook": i == 1}
+            for i in range(1, 33)
         ]
         with self.assertRaisesRegex(RuntimeError, "agreement reference"):
-            validate_edit_timeline({"scene_count": 24, "scenes": scenes}, 48.0)
+            validate_edit_timeline({"scene_count": 32, "scenes": scenes}, 48.0)
     def test_timeline_rejects_gameplay_visual_without_source_file(self):
         scenes = [
-            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
+            {"scene": i, "start_seconds": (i - 1) * 1.5, "end_seconds": i * 1.5,
              "motion": "punch_in_left",
-             "visual_type": "authorized_gameplay_with_hud" if i == 5 else "original_motion_graphic"}
-            for i in range(1, 25)
+             "visual_type": "authorized_gameplay_with_hud" if i == 5 else "original_motion_graphic", "hook": i == 1}
+            for i in range(1, 33)
         ]
         with self.assertRaisesRegex(RuntimeError, "missing its source file"):
-            validate_edit_timeline({"scene_count": 24, "scenes": scenes}, 48.0)
+            validate_edit_timeline({"scene_count": 32, "scenes": scenes}, 48.0)
 
     def test_timeline_rejects_gameplay_count_mismatch(self):
         scenes = [
-            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
-             "motion": "punch_in_left", "visual_type": "original_motion_graphic"}
-            for i in range(1, 25)
+            {"scene": i, "start_seconds": (i - 1) * 1.5, "end_seconds": i * 1.5,
+             "motion": "punch_in_left", "visual_type": "original_motion_graphic", "hook": i == 1}
+            for i in range(1, 33)
         ]
         with self.assertRaisesRegex(RuntimeError, "gameplay scene count"):
-            validate_edit_timeline({"scene_count": 24, "gameplay_scene_count": 1, "scenes": scenes}, 48.0)
+            validate_edit_timeline({"scene_count": 32, "gameplay_scene_count": 1, "scenes": scenes}, 48.0)
 
     def test_timeline_rejects_absolute_source_paths(self):
         scenes = [
-            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
+            {"scene": i, "start_seconds": (i - 1) * 1.5, "end_seconds": i * 1.5,
              "motion": "punch_in_left",
              "visual_type": "authorized_gameplay_with_hud" if i == 2 else "original_motion_graphic",
              "source_file": "/tmp/private/clip.mp4" if i == 2 else None,
              "source_in_seconds": 1 if i == 2 else None,
              "source_out_seconds": 3 if i == 2 else None,
-             "agreement_reference": "AGREEMENT-1" if i == 2 else None}
-            for i in range(1, 25)
+             "agreement_reference": "AGREEMENT-1" if i == 2 else None, "hook": i == 1}
+            for i in range(1, 33)
         ]
         with self.assertRaisesRegex(RuntimeError, "basename"):
-            validate_edit_timeline({"scene_count": 24, "scenes": scenes}, 48.0)
+            validate_edit_timeline({"scene_count": 32, "scenes": scenes}, 48.0)
     def test_timeline_rejects_incomplete_video_coverage(self):
         scenes = [
-            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
-             "motion": "punch_in_left", "visual_type": "original_motion_graphic"}
-            for i in range(1, 25)
+            {"scene": i, "start_seconds": (i - 1) * 1.5, "end_seconds": i * 1.5,
+             "motion": "punch_in_left", "visual_type": "original_motion_graphic", "hook": i == 1}
+            for i in range(1, 33)
         ]
         with self.assertRaisesRegex(RuntimeError, "does not cover"):
-            validate_edit_timeline({"scene_count": 24, "scenes": scenes}, 52.0)
+            validate_edit_timeline({"scene_count": 32, "scenes": scenes}, 52.0)
 
 
 if __name__ == "__main__":

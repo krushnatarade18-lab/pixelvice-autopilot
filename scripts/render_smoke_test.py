@@ -75,14 +75,14 @@ def main():
         assert 44.0 <= actual <= 61.0, f"Unexpected output duration: {actual}"
         assert abs(actual - duration) <= 0.75, "Rendered MP4 duration differs from edit duration"
         timeline = json.loads((root / "work" / "edit_timeline.json").read_text(encoding="utf-8"))
-        assert timeline.get("scene_count") == 24, "Expected 24 edit scenes"
-        assert timeline.get("gameplay_scene_count") == 20, "Expected 20 synthetic gameplay scenes"
+        assert timeline.get("scene_count") == 32, "Expected 32 edit scenes"
+        assert timeline.get("gameplay_scene_count") == 28, "Expected 28 synthetic gameplay scenes"
         gameplay_scenes = [scene for scene in timeline["scenes"] if scene.get("source_file")]
         assert all(scene.get("agreement_reference") in {"CI-SYNTHETIC-TEST-ONLY", "CI-SYNTHETIC-SILENT-ONLY"} for scene in gameplay_scenes), "Gameplay scenes must retain agreement traceability"
         assert all("/" not in scene["source_file"] and "\\" not in scene["source_file"] for scene in gameplay_scenes), "Timeline must not leak local source paths"
         rendered_caption_words = " ".join(scene["caption"] for scene in timeline["scenes"]).split()
         assert rendered_caption_words == narration_script.split(), "Scene captions must preserve narration words in order"
-        print(f"RENDER SMOKE PASS: {actual:.2f}s, 1080x1920, 25fps, audio+video, 24 scenes, 20 synthetic gameplay scenes, source-audio and silent-source paths")
+        print(f"RENDER SMOKE PASS: {actual:.2f}s, 1080x1920, 25fps, audio+video, 32 scenes, 28 synthetic gameplay scenes, source-audio and silent-source paths")
 
 
 if __name__ == "__main__":

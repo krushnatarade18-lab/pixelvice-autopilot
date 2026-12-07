@@ -11,28 +11,58 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 W, H, FPS = 1080, 1920, 25
 
+# MrBeast-style edit (owner-approved 2026-12-07): 32 fast beats, big kinetic
+# captions, aggressive punch zooms, a slam-in hook on scene 1, and
+# cut-aligned procedural sound. No new dependencies, no external assets.
+BEAT_COUNT = 32
+
+# Caption sizes (MrBeast upgrade): HUD caption was 43, now 58; graphic-card
+# title was 82, now 96; the scene-1 hook title is 110.
+HOOK_TITLE_SIZE = 110
+CARD_TITLE_SIZE = 96
+CARD_BODY_SIZE = 48
+HUD_HEADLINE_SIZE = 58
+HUD_CAPTION_SIZE = 58
+
 
 def motion_preset_for_scene(index):
-    """Cycle through subtle camera paths so consecutive beats do not feel identical."""
-    presets = ("punch_in_left", "punch_in_right", "drift_up", "drift_down")
+    """Alternate fast punch-ins and punch-outs so consecutive beats feel different."""
+    presets = ("punch_in_left", "punch_out_right", "punch_in_right", "punch_out_left")
     return presets[(int(index) - 1) % len(presets)]
 
 
 def _zoompan_filter(index):
+    """Aggressive punch zoom: 1.00 -> ~1.14 inside one ~1.4 s scene.
+
+    zoompan's `on` is the output frame counter, so the zoom is deterministic
+    per frame. Punch-ins and punch-outs alternate across scenes.
+    """
     preset = motion_preset_for_scene(index)
-    if preset == "punch_in_left":
-        zoom, x, y = "min(zoom+0.00055,1.035)", "iw/2-(iw/zoom/2)+sin(on/45)*18", "ih/2-(ih/zoom/2)+cos(on/55)*24"
-    elif preset == "punch_in_right":
-        zoom, x, y = "min(zoom+0.00062,1.04)", "iw/2-(iw/zoom/2)-sin(on/41)*24", "ih/2-(ih/zoom/2)+cos(on/49)*16"
-    elif preset == "drift_up":
-        zoom, x, y = "min(zoom+0.0005,1.032)", "iw/2-(iw/zoom/2)+cos(on/53)*14", "ih/2-(ih/zoom/2)+sin(on/39)*28"
+    if preset.startswith("punch_in"):
+        zoom = "min(1+on*0.004,1.14)"
     else:
-        zoom, x, y = "min(zoom+0.00058,1.038)", "iw/2-(iw/zoom/2)+sin(on/37)*20", "ih/2-(ih/zoom/2)-cos(on/47)*26"
+        zoom = "max(1.14-on*0.004,1.0)"
+    if preset in ("punch_in_left", "punch_out_left"):
+        x, y = "iw/2-(iw/zoom/2)+sin(on/45)*18", "ih/2-(ih/zoom/2)+cos(on/55)*24"
+    else:
+        x, y = "iw/2-(iw/zoom/2)-sin(on/41)*24", "ih/2-(ih/zoom/2)+cos(on/49)*16"
     return f"zoompan=z='{zoom}':x='{x}':y='{y}':d=1:s={W}x{H}:fps={FPS}"
 
 
+def scene_duration_for(duration, beat_count=BEAT_COUNT):
+    """Scene length snapped to a whole number of frames at FPS.
+
+    A fractional-frame scene (e.g. 45 s / 32 beats = 1.40625 s) makes the
+    segment container longer than its frames, and the concat step then
+    drifts the frame rate off 25 fps. Snapping keeps the frame count and
+    the container duration in exact agreement.
+    """
+    frames = max(1, round(duration / max(1, beat_count) * FPS))
+    return frames / FPS
+
+
 def split_narration_captions(script, beat_count):
-    """Split narration into balanced, ordered caption chunks for the 24-scene edit."""
+    """Split narration into balanced, ordered caption chunks for the 32-scene edit."""
     words = str(script or "").split()
     if not words or len(words) < beat_count:
         return []
@@ -104,57 +134,89 @@ def _make_visual(path, headline, caption, index, total, footage=False):
         glow = glow.filter(ImageFilter.GaussianBlur(100))
         img = Image.alpha_composite(base.convert("RGBA"), glow)
         d = ImageDraw.Draw(img)
-        d.rounded_rectangle((46, 112, 1034, 1808), radius=52, outline=(*accent, 220), width=5)
+        hook = index == 1
+        border_width = 10 if hook else 5
+        d.rounded_rectangle((46, 112, 1034, 1808), radius=52, outline=(*accent, 220), width=border_width)
         d.text((86, 190), "PIXELVICE  /  GAMING MOMENTS", font=_font(31), fill=(220, 245, 255, 255))
         d.text((86, 265), f"EDIT {index:02d} / {total:02d}", font=_font(26), fill=(*accent, 255))
-        title_font, body_font = _font(82), _font(42)
+        if hook:
+            # Hook slam: thick accent bar above the title block so scene 1
+            # reads instantly in the first second of the Short.
+            d.rounded_rectangle((58, 540, 1022, 560), radius=10, fill=(*accent, 255))
+        title_font = _font(HOOK_TITLE_SIZE if hook else CARD_TITLE_SIZE)
+        body_font = _font(CARD_BODY_SIZE)
+        title_step = 132 if hook else 118
         y = 600
         for line in _fit_lines(d, headline.upper(), title_font, 880, 4):
-            d.text((78, y), line, font=title_font, fill=(255, 255, 255, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
-            y += 112
+            d.text((78, y), line, font=title_font, fill=(255, 255, 255, 255), stroke_width=6 if hook else 4, stroke_fill=(0, 0, 0, 255))
+            y += title_step
         y += 38
-        for line in _fit_lines(d, caption, body_font, 880, 4):
-            d.text((88, y), line, font=body_font, fill=(218, 232, 248, 255), stroke_width=1, stroke_fill=(0, 0, 0, 180))
-            y += 61
+        for line in _fit_lines(d, caption, body_font, 880, 3):
+            d.text((88, y), line, font=body_font, fill=(218, 232, 248, 255), stroke_width=2, stroke_fill=(0, 0, 0, 180))
+            y += 68
         d.rounded_rectangle((88, 1600, 992, 1620), radius=10, fill=(50, 58, 86, 255))
         d.rounded_rectangle((88, 1600, 88 + int(904 * index / total), 1620), radius=10, fill=(*accent, 255))
         d.text((88, 1680), "PIXELVICE  •  ORIGINAL GAMING COMMENTARY", font=_font(25), fill=(218, 230, 245, 255))
     else:
         # Transparent editorial HUD over permission-approved gameplay.
-        d.rounded_rectangle((42, 110, 1038, 275), radius=34, fill=(5, 8, 20, 190), outline=(*accent, 230), width=4)
+        d.rounded_rectangle((42, 110, 1038, 330), radius=34, fill=(5, 8, 20, 190), outline=(*accent, 230), width=4)
         d.text((78, 137), f"PIXELVICE  /  {index:02d}", font=_font(26), fill=(*accent, 255))
-        for j, line in enumerate(_fit_lines(d, headline.upper(), _font(54), 900, 2)):
-            d.text((78, 177 + j * 61), line, font=_font(54), fill=(255, 255, 255, 255), stroke_width=3, stroke_fill=(0, 0, 0, 255))
+        headline_font = _font(HUD_HEADLINE_SIZE)
+        for j, line in enumerate(_fit_lines(d, headline.upper(), headline_font, 900, 2)):
+            d.text((78, 177 + j * 70), line, font=headline_font, fill=(255, 255, 255, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
         d.rounded_rectangle((44, 1480, 1036, 1785), radius=32, fill=(4, 7, 18, 205), outline=(*accent, 190), width=3)
-        for j, line in enumerate(_fit_lines(d, caption, _font(43), 890, 3)):
-            d.text((82, 1530 + j * 58), line, font=_font(43), fill=(245, 248, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255))
+        caption_font = _font(HUD_CAPTION_SIZE)
+        for j, line in enumerate(_fit_lines(d, caption, caption_font, 890, 3)):
+            d.text((82, 1530 + j * 70), line, font=caption_font, fill=(245, 248, 255, 255), stroke_width=3, stroke_fill=(0, 0, 0, 255))
         d.rounded_rectangle((82, 1730, 998, 1745), radius=8, fill=(70, 75, 95, 220))
         d.rounded_rectangle((82, 1730, 82 + int(916 * index / total), 1745), radius=8, fill=(*accent, 255))
 
     img.save(path)
 
 
-def _make_original_audio_bed(path, duration):
-    # Synthesised original low-volume pulse, transition swishes and impact hits.
+def _bed_events(duration, scene_count=BEAT_COUNT):
+    """Cut-aligned sound events for the procedural bed.
+
+    Returns a sorted list of (time_seconds, kind): a louder whoosh at every
+    scene cut and a harder impact hit every 5 seconds.
+    """
+    if duration <= 0 or scene_count < 2:
+        return []
+    scene_duration = duration / scene_count
+    events = []
+    for cut in range(1, scene_count):
+        events.append((round(cut * scene_duration, 3), "whoosh"))
+    impact = 5.0
+    while impact < duration:
+        events.append((round(impact, 3), "impact"))
+        impact += 5.0
+    return sorted(events)
+
+
+def _make_original_audio_bed(path, duration, scene_count=BEAT_COUNT):
+    # Synthesised original low-volume pulse, louder whooshes on scene cuts
+    # and harder impact hits every 5 seconds. No external audio files.
     sample_rate = 22050
     frames = max(1, int(sample_rate * duration))
     rng = random.Random(4107)
+    scene_duration = duration / max(1, scene_count)
     samples = []
     for n in range(frames):
         t = n / sample_rate
         bed = 0.035 * math.sin(2 * math.pi * 55 * t) + 0.018 * math.sin(2 * math.pi * 82.4 * t)
         beat_phase = t % 0.5
         bed += 0.012 * math.sin(2 * math.pi * 110 * t) * max(0.0, 1.0 - beat_phase / 0.16)
-        swish_phase = t % 2.5
-        swish = 0.0
-        if swish_phase < 0.28:
-            env = math.sin(math.pi * swish_phase / 0.28) ** 2
-            swish = (rng.random() * 2 - 1) * 0.10 * env
+        # Louder whoosh right on each scene cut.
+        cut = round(t / scene_duration)
+        cut_dt = t - cut * scene_duration
+        if 0 <= cut_dt < 0.22 and 0 < cut < scene_count:
+            env = math.sin(math.pi * cut_dt / 0.22) ** 2
+            bed += (rng.random() * 2 - 1) * 0.13 * env
+        # Harder impact hit every 5 seconds.
         impact_phase = t % 5.0
-        impact = 0.0
         if impact_phase < 0.18:
-            impact = 0.12 * math.sin(2 * math.pi * 62 * impact_phase) * math.exp(-impact_phase * 22)
-        value = max(-0.35, min(0.35, bed + swish + impact))
+            bed += 0.20 * math.sin(2 * math.pi * 62 * impact_phase) * math.exp(-impact_phase * 22)
+        value = max(-0.35, min(0.35, bed))
         samples.append(struct.pack("<h", int(value * 32767)))
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(1)
@@ -196,8 +258,8 @@ def validate_gameplay_source(clip, media_info=None):
 def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root, narration_script=None):
     Path(temp_root).mkdir(parents=True, exist_ok=True)
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    # 24 editorial beats: a visual change about every 2.5 seconds.
-    # With approved footage available, 20 of 24 beats use real gameplay.
+    # 32 editorial beats: a visual change about every 1.4 seconds.
+    # With approved footage available, 28 of 32 beats use real gameplay.
     title = topic["title"].strip()
     angle = topic.get("angle", topic.get("setup", "A live gaming moment with an unexpected turn.")).strip()
     game = topic.get("game", "Gaming").strip()
@@ -224,6 +286,14 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             ("THE SETUP MATTERS", setup),
             ("A CLOSER LOOK", "This highlight was selected for review by its audio peak."),
             ("THE REACTION", "Listen closely and decide what stands out."),
+            ("THE CROWD REACTS", "A live audience makes the reaction even bigger."),
+            ("REWIND THAT", "Watch the seconds right before the peak again."),
+            ("THE ENERGY KEEPS RISING", "The stream does not slow down after the peak."),
+            ("ONE MORE ANGLE", "The same seconds look different from another angle."),
+            ("WHAT THE CHAT SAW", "Live viewers caught it the moment it happened."),
+            ("THE FULL PICTURE", "Context turns a loud second into a real moment."),
+            ("STILL TALKING ABOUT IT", "This is the clip the chat kept replaying."),
+            ("THE MOMENT LANDS", "Everything in the clip points to this second."),
             ("MOMENT BREAKDOWN", title),
             ("THE TAKEAWAY", "An audio peak is a clue, not a verdict."),
             ("YOUR TAKE", "What do you think happened here?"),
@@ -255,6 +325,14 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             ("THE CONTEXT MATTERS", setup),
             ("NOT JUST A CLIP", "The story around the moment makes it better."),
             ("WATCH THE REACTION", "The best part is how naturally it happened."),
+            ("THE CHAT COULD NOT BELIEVE IT", "The live chat exploded the second it happened."),
+            ("ONE SECOND CHANGED EVERYTHING", "A single moment turned the whole stream around."),
+            ("THE REACTION SAYS IT ALL", "No words needed — the face tells the story."),
+            ("STILL UNEXPECTED", "Even on a second watch, it catches you off guard."),
+            ("THE STREAMER'S TAKE", "Hear what the streamer said right after it happened."),
+            ("WHY EVERYONE SHARED IT", "Short, surprising, and impossible to ignore."),
+            ("THE MOMENT IN FULL", "Setup, twist, and payoff — all in one clip."),
+            ("KEEP WATCHING", "The best part comes right after the reaction."),
             ("A MOMENT TO REMEMBER", title),
             ("THE BIG TAKEAWAY", f"{moment_type.title()}: {why}"),
             ("WHAT WOULD YOU DO?", "Would you laugh, panic, or stay serious?"),
@@ -282,6 +360,14 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             ("CHECK THE SOURCE", "Use official announcements for confirmed information."),
             ("WHAT MATTERS MOST?", "Immersion comes from many details working together."),
             ("THE LITTLE THINGS", "Ambient life can make a world feel convincing."),
+            ("THE DETAIL THAT WINS", "One small choice can make the whole world feel real."),
+            ("SMALL THINGS, BIG FEELING", "Tiny details do the heavy lifting in a great world."),
+            ("WORLDS THAT BREATHE", "A living world never feels empty, even between missions."),
+            ("THE STREETS TELL STORIES", "Every corner has something going on."),
+            ("MORE THAN A BACKDROP", "The city is a character, not just scenery."),
+            ("WHY IT FEELS REAL", "Sound, light, and movement all work together."),
+            ("THE IMMERSION TEST", "If you forget it is a game, the world did its job."),
+            ("JUDGE FOR YOURSELF", "Watch the footage and decide what stands out."),
             ("NO EMPTY HYPE", "Judge the game by what is actually shown."),
             ("THE TAKEAWAY", "World-building is more than map size."),
             ("YOUR TURN", "Which detail matters most to you?"),
@@ -301,7 +387,7 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         check=True, capture_output=True, text=True
     )
     duration = min(60.0, max(45.0, float(duration_probe.stdout.strip())))
-    scene_duration = duration / len(beats)
+    scene_duration = scene_duration_for(duration, len(beats))
     source_media_info = {id(clip): probe_video_source(clip["path"]) for clip in gameplay_clips}
     source_durations = {id(clip): validate_gameplay_source(clip, source_media_info[id(clip)]) for clip in gameplay_clips}
     segment_paths = []
@@ -400,7 +486,12 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             "source_in_seconds": round(source_seek, 3) if source_seek is not None else None,
             "source_out_seconds": round(source_seek + source_duration, 3) if source_seek is not None and source_duration is not None else None,
             "motion": motion_preset_for_scene(index),
-            "caption_animation": "fade_and_slide_in_180ms" if use_footage else "camera_motion_with_kinetic_card",
+            "hook": index == 1,
+            "caption_animation": (
+                "hook_slam_in" if index == 1
+                else "fade_and_slide_in_180ms" if use_footage
+                else "camera_motion_with_kinetic_card"
+            ),
             "fps": FPS,
             "resolution": f"{W}x{H}",
         })

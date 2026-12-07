@@ -5,8 +5,8 @@ A phone-friendly, GitHub Actions-based editor for short international livestream
 ## Editorial format
 - Vertical 1080x1920, approximately 45–60 seconds.
 - Natural US English narration (default voice: en-US-GuyNeural); narration is high-pass filtered, compressed and loudness-normalized, with original SFX automatically ducked beneath speech.
-- 24 editorial beats, with frequent cuts, four alternating camera-motion paths, reframing, animated 180 ms HUD entrances, captions, colour treatment, and original generated transition/impact sound design.
-- A story-led sequence: hook → streamer/context → what happened → reaction → why viewers cared → audience question. On-screen caption chunks are taken from the actual narration script and distributed in order across the 24 scenes, rather than showing unrelated placeholder sentences.
+- 32 editorial beats (a cut about every 1.4 s), with alternating punch-in/punch-out camera moves, a big hook overlay on scene 1, bigger bold captions, reframing, animated 180 ms HUD entrances, colour treatment, and original generated whoosh/impact sound design.
+- A story-led sequence: hook → streamer/context → what happened → reaction → why viewers cared → audience question. On-screen caption chunks are taken from the actual narration script and distributed in order across the 32 scenes, rather than showing unrelated placeholder sentences.
 - Serious moments use a respectful explanatory tone; comedy moments use timing and reaction without humiliating or targeting people.
 - Designed to explain a moment, not simply repost a stream clip.
 
@@ -104,7 +104,7 @@ Never put credentials or private feed URLs in code or chat.
 - The publishing pipeline now checks both the persistent GitHub state file and recent YouTube channel uploads for the fingerprint marker, protecting against a retry after an upload succeeded but a state commit failed.
 - The daily and manual-approval workflows share one publishing concurrency group, so two workflows cannot race to publish the same candidate.
 - GitHub artifact downloads strip the API bearer token when following a redirect to an external signed-download host; unit tests cover cross-host and same-host redirects.
-- Verified on 2026-12-07: 68 unit tests passed; CI rendered a 45.09-second 1080x1920/25fps MP4 with audio+video and passed the 24-scene smoke test; the daily workflow completed successfully and skipped publishing safely because no creator-authorized feed was configured.
+- Verified on 2026-12-07: 129 unit tests passed; local render of a 45.00-second 1080x1920/25fps MP4 with audio+video passed the 32-scene smoke test; the daily workflow completed successfully and skipped publishing safely because no creator-authorized feed was configured.
 - Phase 4's code and CI checks are passing, but real creator-feed ingestion and a verified private YouTube upload remain blocked until `AUTHORIZED_STREAM_SOURCES_JSON` contains the creator-provided direct feed endpoints and permission metadata.
 
 
@@ -142,7 +142,7 @@ Never put credentials or private feed URLs in code or chat.
 - The daily workflow checks the latest successful scan artifact first. If no permission-checked gameplay clip exists, it skips rendering and upload rather than creating a graphics-only placeholder. If an authorized clip exists, it renders the Short and uploads as **private** by default when OAuth secrets are configured. Public publishing requires setting `PUBLISH_MODE=public`; review output and platform compliance first.
 
 ## Phase 3 render-quality gates
-- CI now performs a real FFmpeg render smoke test (not just mocked unit tests): it creates a temporary 45-second test voice track, renders a 24-scene vertical MP4, and verifies the resulting audio/video streams, dimensions, frame rate, duration, and timeline.
+- CI now performs a real FFmpeg render smoke test (not just mocked unit tests): it creates a temporary 45-second test voice track, renders a 32-scene vertical MP4, and verifies the resulting audio/video streams, dimensions, frame rate, duration, and timeline.
 - Authorized gameplay files are probed with FFprobe before editing; sources without a video stream, missing files, invalid time ranges, or clip end timecodes beyond the real media duration are rejected.
 - The exported edit timeline records only the source filename plus creator/agreement references, not a machine-specific absolute filesystem path.
 - Final MP4 preflight verifies both audio and video streams, 1080x1920 dimensions, 25 FPS, a valid audio sample rate/channel count, a 45–60 second duration, and audio coverage across the video. Narration is normalized to a consistent target loudness; generated transition/impact effects are sidechain-ducked while speech is active to protect intelligibility.
@@ -150,14 +150,14 @@ Never put credentials or private feed URLs in code or chat.
 
 ## Editable render timeline (new)
 - Every 45–60 second render now exports `output/edit_timeline.json` alongside the MP4, script, metadata and preflight report.
-- The timeline records all 24 scenes with start/end timecodes, headline/caption text, visual type, motion treatment, and exact source in/out timecodes for permission-approved gameplay shots. When a narration script is available, caption text is split into balanced sequential chunks so the displayed words follow the spoken script scene by scene.
-- The renderer cycles four camera-motion paths (left/right punch-ins and upward/downward drift) so adjacent shots do not all feel like the same static crop. Gameplay HUD captions fade and slide into place over 180 ms; motion and caption treatment are recorded per scene in the editable timeline.
-- Preflight checks that all 24 scenes are present, sequentially numbered, do not overlap, use a supported camera-motion preset and known visual type, and cover the full rendered duration. Gameplay visual types must have a source filename; original graphic scenes must not reference footage. Every gameplay scene must carry valid source in/out timecodes and an agreement reference. It also checks the declared gameplay-scene count and rejects local absolute paths in the exported timeline. A broken or incomplete timeline blocks a PASS result.
-- Gameplay is used for 20 of the 24 beats when authorized footage exists; the intro/setup and closing beats remain original graphic cards. No unauthorized source is inserted.
+- The timeline records all 32 scenes with start/end timecodes, headline/caption text, visual type, motion treatment, hook flag, and exact source in/out timecodes for permission-approved gameplay shots. When a narration script is available, caption text is split into balanced sequential chunks so the displayed words follow the spoken script scene by scene.
+- The renderer alternates four punch camera moves (left/right punch-in and punch-out, up to ~1.14x) so adjacent shots do not all feel like the same static crop. Gameplay HUD captions fade and slide into place over 180 ms; motion and caption treatment are recorded per scene in the editable timeline.
+- Preflight checks that all 32 scenes are present, sequentially numbered, do not overlap, use a supported camera-motion preset and known visual type, that scene 1 is the hook and no other scene is, and cover the full rendered duration. Gameplay visual types must have a source filename; original graphic scenes must not reference footage. Every gameplay scene must carry valid source in/out timecodes and an agreement reference. It also checks the declared gameplay-scene count and rejects local absolute paths in the exported timeline. A broken or incomplete timeline blocks a PASS result.
+- Gameplay is used for 28 of the 32 beats when authorized footage exists; the intro/setup and closing beats remain original graphic cards. No unauthorized source is inserted.
 
 ## Render smoke test (new)
 - Run **Actions → Pixelvice Render Smoke Test → Run workflow** to test the complete editor without requiring a creator feed or YouTube credentials.
-- This workflow generates a synthetic test-pattern gameplay source (not a creator clip), renders it with the 20-scene gameplay HUD plus four original graphic cards, narration-aligned captions and ducked audio, then verifies the MP4 streams, dimensions, frame rate, duration, 24-scene timeline, gameplay source traceability and caption word order. Upload is forcibly disabled.
+- This workflow generates a synthetic test-pattern gameplay source (not a creator clip), renders it with the 28-scene gameplay HUD plus four original graphic cards, narration-aligned captions and ducked audio, then verifies the MP4 streams, dimensions, frame rate, duration, 32-scene timeline, gameplay source traceability and caption word order. Upload is forcibly disabled.
 - The smoke-test artifact is a renderer validation sample using synthetic footage, not a real gameplay highlight. It does not count as the daily creator-moment upload and must not be presented as real streamer footage.
 
 ## Setup readiness audit (new)

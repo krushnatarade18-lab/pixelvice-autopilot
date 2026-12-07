@@ -13,9 +13,9 @@ import edge_tts
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 try:
-    from .shorts_edit import render_heavy_short
+    from .shorts_edit import BEAT_COUNT, render_heavy_short
 except ImportError:
-    from shorts_edit import render_heavy_short
+    from shorts_edit import BEAT_COUNT, render_heavy_short
 
 try:
     from .daily_history import already_done as daily_history_done, find_entry as find_daily_history_entry, record as record_daily_history
@@ -222,10 +222,10 @@ def get_licensed_gameplay_clips():
 
 def validate_edit_timeline(timeline, actual_duration):
     scenes = timeline.get("scenes", [])
-    if timeline.get("scene_count") != 24 or len(scenes) != 24:
-        raise RuntimeError("Preflight failed: expected 24 timed editorial scenes.")
+    if timeline.get("scene_count") != BEAT_COUNT or len(scenes) != BEAT_COUNT:
+        raise RuntimeError(f"Preflight failed: expected {BEAT_COUNT} timed editorial scenes.")
     previous_end = 0.0
-    allowed_motion = {"punch_in_left", "punch_in_right", "drift_up", "drift_down"}
+    allowed_motion = {"punch_in_left", "punch_in_right", "punch_out_left", "punch_out_right"}
     for expected_scene, scene in enumerate(scenes, 1):
         start = float(scene.get("start_seconds", -1))
         end = float(scene.get("end_seconds", -1))
@@ -253,6 +253,10 @@ def validate_edit_timeline(timeline, actual_duration):
             if not scene.get("agreement_reference"):
                 raise RuntimeError("Preflight failed: gameplay scene is missing its agreement reference.")
         previous_end = end
+    if not scenes or scenes[0].get("hook") is not True:
+        raise RuntimeError("Preflight failed: scene 1 must be the hook.")
+    if any(scene.get("hook") for scene in scenes[1:]):
+        raise RuntimeError("Preflight failed: only scene 1 may be the hook.")
     gameplay_count = sum(1 for scene in scenes if scene.get("source_file"))
     if timeline.get("gameplay_scene_count", gameplay_count) != gameplay_count:
         raise RuntimeError("Preflight failed: gameplay scene count does not match the timeline.")
@@ -341,7 +345,7 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None):
         "approval_mode": topic.get("approval_mode", "PENDING_HUMAN_REVIEW"),
         "editor_approved": topic.get("editor_approved") is True,
         "editor_approval_id": topic.get("editor_approval_id", ""),
-        "expected_footage_beats": 20 if gameplay_clips else 0,
+        "expected_footage_beats": BEAT_COUNT - 4 if gameplay_clips else 0,
         "expected_footage_coverage_percent": round(100 * sum(1 for row in scenes if row.get("source_file")) / len(scenes), 1) if gameplay_clips else 0
     }, indent=2), encoding="utf-8")
     (OUT / "script.txt").write_text(script, encoding="utf-8")

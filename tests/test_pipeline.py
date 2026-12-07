@@ -37,17 +37,17 @@ class PipelineTests(unittest.TestCase):
     def test_motion_graphic_scene_is_vertical(self):
         with tempfile.TemporaryDirectory() as td:
             image = Path(td) / "scene.png"
-            _make_visual(image, "A GTA detail", "Original discussion", 1, 24, footage=False)
+            _make_visual(image, "A GTA detail", "Original discussion", 1, 32, footage=False)
             from PIL import Image
             with Image.open(image) as frame:
                 self.assertEqual(frame.size, (1080, 1920))
 
-    def test_gameplay_covers_twenty_of_twenty_four_beats_when_available(self):
-        used = [i for i in range(1, 25) if uses_gameplay(i, 24, True)]
-        self.assertEqual(len(used), 20)
-        self.assertFalse(uses_gameplay(1, 24, True))
-        self.assertFalse(uses_gameplay(24, 24, True))
-        self.assertFalse(uses_gameplay(5, 24, False))
+    def test_gameplay_covers_twenty_eight_of_thirty_two_beats_when_available(self):
+        used = [i for i in range(1, 33) if uses_gameplay(i, 32, True)]
+        self.assertEqual(len(used), 28)
+        self.assertFalse(uses_gameplay(1, 32, True))
+        self.assertFalse(uses_gameplay(32, 32, True))
+        self.assertFalse(uses_gameplay(5, 32, False))
 
     def test_candidate_approval_registry_requires_all_review_fields(self):
         from src import prepare_auto_moment as prep
