@@ -393,5 +393,22 @@ class PipelineTests(unittest.TestCase):
                     pipeline.load_published_state()
 
 
+    def test_authorized_feed_loader_accepts_at_most_ten_sources(self):
+        from src import capture_authorized_streams as capture
+        sources = [{
+            "creator_name": f"Creator {index}",
+            "stream_url": f"https://media{index}.example.net/live.m3u8",
+            "agreement_reference": f"AGREEMENT-{index}",
+            "license": "Written permission for editing and monetized YouTube",
+            "permission_confirmed": True,
+            "permission_scope_checked": True,
+            "permitted_uses": ["editing", "commentary", "monetized_youtube"],
+            "platforms": ["YouTube"]
+        } for index in range(12)]
+        with patch.object(capture, "_safe_feed_url", return_value=True):
+            accepted = capture.load_sources(json.dumps(sources))
+        self.assertEqual(len(accepted), 10)
+
+
 if __name__ == "__main__":
     unittest.main()
