@@ -1,0 +1,48 @@
+name: Scan Creator-Provided Full Videos
+
+on:
+  workflow_dispatch:
+    inputs:
+      clip_seconds:
+        description: Length of each extracted Short candidate
+        required: true
+        type: choice
+        options:
+          - "60"
+          - "90"
+        default: "60"
+
+permissions:
+  contents: read
+
+jobs:
+  scan-full-videos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      AUTHORIZED_VIDEO_SOURCES_JSON: ${{ secrets.AUTHORIZED_VIDEO_SOURCES_JSON }}
+      SHORT_CLIP_SECONDS: ${{ inputs.clip_seconds }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Download creator-provided full video files
+        run: python src/download_creator_videos.py
+      - name: Scan full videos for high-energy reaction moments
+        run: python src/analyze_authorized_clips.py
+      - name: Export the best distinct 60/90-second candidates
+        run: python src/extract_ranked_shorts.py
+      - name: Upload candidate Shorts for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixelvice-short-candidates
+          path: output/short_candidates/
+          if-no-files-found: error
+          retention-days: 7
