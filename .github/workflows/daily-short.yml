@@ -2,6 +2,12 @@ name: Pixelvice Daily Short
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "src/download_latest_live_scan.py"
+      - "src/pipeline.py"
+      - ".github/workflows/daily-short.yml"
+      - ".github/workflows/approve-candidate.yml"
   schedule:
     - cron: "30 13 * * *"
 
