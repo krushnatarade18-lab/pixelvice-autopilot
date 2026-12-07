@@ -93,7 +93,11 @@ Never put credentials or private feed URLs in code or chat.
 - Each daily run writes a GitHub Actions summary showing render preflight, authorized footage count, upload verification, video ID, privacy state, and duplicate-prevention status.
 - Uploads remain private by default. A render or synthetic CI smoke test is not evidence that a real authorized creator clip was uploaded.
 - Real ingestion still needs creator-provided HTTPS/RTMPS direct feed endpoints in the private `AUTHORIZED_STREAM_SOURCES_JSON` repository secret. Permission is recorded in the manifest; a public channel/watch URL is not a direct feed endpoint.
-- Phase 4 remains incomplete until the authorized feeds are configured and a real private upload is verified end to end.
+- The publishing pipeline now checks both the persistent GitHub state file and recent YouTube channel uploads for the fingerprint marker, protecting against a retry after an upload succeeded but a state commit failed.
+- The daily and manual-approval workflows share one publishing concurrency group, so two workflows cannot race to publish the same candidate.
+- GitHub artifact downloads strip the API bearer token when following a redirect to an external signed-download host; unit tests cover cross-host and same-host redirects.
+- Verified on 2026-12-07: 68 unit tests passed; CI rendered a 45.09-second 1080x1920/25fps MP4 with audio+video and passed the 24-scene smoke test; the daily workflow completed successfully and skipped publishing safely because no creator-authorized feed was configured.
+- Phase 4's code and CI checks are passing, but real creator-feed ingestion and a verified private YouTube upload remain blocked until `AUTHORIZED_STREAM_SOURCES_JSON` contains the creator-provided direct feed endpoints and permission metadata.
 
 
 ## Current limitations
