@@ -31,6 +31,19 @@ def _zoompan_filter(index):
     return f"zoompan=z='{zoom}':x='{x}':y='{y}':d=1:s={W}x{H}:fps={FPS}"
 
 
+def split_narration_captions(script, beat_count):
+    """Split narration into balanced, ordered caption chunks for the 24-scene edit."""
+    words = str(script or "").split()
+    if not words or len(words) < beat_count:
+        return []
+    chunks = []
+    for index in range(beat_count):
+        start = round(index * len(words) / beat_count)
+        end = round((index + 1) * len(words) / beat_count)
+        chunks.append(" ".join(words[start:end]))
+    return chunks
+
+
 def uses_gameplay(index, total, has_gameplay):
     """Keep only the opening/setup and closing beats as designed graphic cards."""
     return bool(has_gameplay) and index not in {1, 3, total - 2, total}
@@ -180,7 +193,7 @@ def validate_gameplay_source(clip, media_info=None):
     return duration
 
 
-def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root):
+def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root, narration_script=None):
     Path(temp_root).mkdir(parents=True, exist_ok=True)
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     # 24 editorial beats: a visual change about every 2.5 seconds.
@@ -278,6 +291,10 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             ("PIXELVICE", "Fast edits. Clear commentary. Daily GTA."),
             ("SEE YOU NEXT TIME", "Follow for the next breakdown."),
         ]
+
+    narration_captions = split_narration_captions(narration_script, len(beats))
+    if narration_captions:
+        beats = [(headline, narration_captions[index]) for index, (headline, _) in enumerate(beats)]
 
     duration_probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
