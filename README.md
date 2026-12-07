@@ -51,23 +51,9 @@ This is an editorial starter list, not a claim that these are the definitive glo
 ## Human approval gate (required before upload)
 - AI-selected clips are pending review by default. The upload guard requires editor approval and a non-empty approval ID for the exact selected candidate; creator permission alone is not editorial approval.
 - The preparation script prints a SHA-256 candidate ID tied to the exact source file bytes, selected timecodes, and permission agreement reference.
-- To approve, add a record for that exact ID to editor_approvals.json, then commit the file:
-```json
-{
-  "approvals": [
-    {
-      "candidate_id": "PASTE_THE_EXACT_64_CHARACTER_ID",
-      "editor_approved": true,
-      "reviewed_gameplay_context": true,
-      "reviewed_permission_scope": true,
-      "approved_by": "your reviewer label",
-      "approved_at": "2026-12-07T12:00:00Z"
-    }
-  ]
-}
-```
-- The daily workflow artifact includes `output/review/moment_candidate.json` and `output/review/clip_preview.mp4`. Watch the preview and check its context before approval.
-- To record approval without editing JSON by hand, open Actions → **Pixelvice Approve Reviewed Candidate** → Run workflow. Enter the exact candidate ID and set both review confirmations to true. The workflow records your GitHub account and UTC approval time in `editor_approvals.json`; it cannot approve unless both confirmations are true.
+- The daily workflow artifact includes `output/review/moment_candidate.json`, `output/review/clip_preview.mp4`, and `output/latest_live_scan.json`. Watch the preview and check its surrounding context before approval. The last file records the exact scanner run ID used to create that candidate.
+- To approve and upload the exact reviewed candidate, open Actions → **Pixelvice Approve Reviewed Candidate** → Run workflow. Enter the 64-character candidate ID from `moment_candidate.json` and the numeric `run_id` from `latest_live_scan.json`. Set both review confirmations to true only after you have watched the preview and verified the written permission covers editing, commentary, and monetized YouTube use.
+- The approval workflow downloads that exact scan artifact, recreates the candidate, verifies its fingerprint, records your GitHub account and UTC approval time, and uploads the approved Short as **private**. It does not use a newer scan or publish publicly. If the artifact has expired or the fingerprint differs, the workflow stops without uploading.
 - If footage, timecodes, or the agreement reference changes, the ID changes and must be reviewed again.
 
 ## Add an editor-reviewed moment
