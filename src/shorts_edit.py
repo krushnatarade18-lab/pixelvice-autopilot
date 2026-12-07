@@ -12,6 +12,25 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 W, H, FPS = 1080, 1920, 25
 
 
+def motion_preset_for_scene(index):
+    """Cycle through subtle camera paths so consecutive beats do not feel identical."""
+    presets = ("punch_in_left", "punch_in_right", "drift_up", "drift_down")
+    return presets[(int(index) - 1) % len(presets)]
+
+
+def _zoompan_filter(index):
+    preset = motion_preset_for_scene(index)
+    if preset == "punch_in_left":
+        zoom, x, y = "min(zoom+0.00055,1.035)", "iw/2-(iw/zoom/2)+sin(on/45)*18", "ih/2-(ih/zoom/2)+cos(on/55)*24"
+    elif preset == "punch_in_right":
+        zoom, x, y = "min(zoom+0.00062,1.04)", "iw/2-(iw/zoom/2)-sin(on/41)*24", "ih/2-(ih/zoom/2)+cos(on/49)*16"
+    elif preset == "drift_up":
+        zoom, x, y = "min(zoom+0.0005,1.032)", "iw/2-(iw/zoom/2)+cos(on/53)*14", "ih/2-(ih/zoom/2)+sin(on/39)*28"
+    else:
+        zoom, x, y = "min(zoom+0.00058,1.038)", "iw/2-(iw/zoom/2)+sin(on/37)*20", "ih/2-(ih/zoom/2)-cos(on/47)*26"
+    return f"zoompan=z='{zoom}':x='{x}':y='{y}':d=1:s={W}x{H}:fps={FPS}"
+
+
 def uses_gameplay(index, total, has_gameplay):
     """Keep only the opening/setup and closing beats as designed graphic cards."""
     return bool(has_gameplay) and index not in {1, 3, total - 2, total}
@@ -305,9 +324,10 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
                 "-filter_complex",
                 f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps={FPS},"
                 f"tpad=stop_mode=clone:stop_duration={max(0.0, scene_duration-source_duration):.3f},"
-                f"zoompan=z='min(zoom+0.00055,1.035)':x='iw/2-(iw/zoom/2)+sin(on/45)*18':y='ih/2-(ih/zoom/2)+cos(on/55)*24':d=1:s=1080x1920:fps={FPS},"
+                f"{_zoompan_filter(index)},"
                 "eq=contrast=1.12:saturation=1.28:gamma=0.98,unsharp=5:5:0.55,setsar=1[base];"
-                "[base][1:v]overlay=0:0:shortest=1,format=yuv420p[v]",
+                "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
+                "[base][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v]",
                 "-map", "[v]", "-an", "-r", str(FPS), "-t", f"{scene_duration:.3f}",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", str(segment)
             ]
@@ -315,7 +335,7 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             cmd = [
                 "ffmpeg", "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(visual),
                 "-t", f"{scene_duration:.3f}", "-vf",
-                f"scale=1188:2112,zoompan=z='min(zoom+0.0007,1.055)':x='iw/2-(iw/zoom/2)+sin(on/42)*22':y='ih/2-(ih/zoom/2)+cos(on/51)*28':d=1:s=1080x1920:fps={FPS},"
+                f"scale=1188:2112,{_zoompan_filter(index)},"
                 "eq=contrast=1.14:saturation=1.36:gamma=0.98,unsharp=5:5:0.6,setsar=1,format=yuv420p",
                 "-an", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", str(segment)
             ]
@@ -334,7 +354,8 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             "agreement_reference": clip.get("agreement_reference", "") if clip else None,
             "source_in_seconds": round(source_seek, 3) if source_seek is not None else None,
             "source_out_seconds": round(source_seek + source_duration, 3) if source_seek is not None and source_duration is not None else None,
-            "motion": "slow_punch_in_with_horizontal_and_vertical_drift",
+            "motion": motion_preset_for_scene(index),
+            "caption_animation": "fade_and_slide_in_180ms" if use_footage else "camera_motion_with_kinetic_card",
             "fps": FPS,
             "resolution": f"{W}x{H}",
         })
