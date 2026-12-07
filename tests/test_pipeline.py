@@ -49,6 +49,33 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(uses_gameplay(24, 24, True))
         self.assertFalse(uses_gameplay(5, 24, False))
 
+    def test_candidate_approval_registry_requires_all_review_fields(self):
+        from src import prepare_auto_moment as prep
+        with tempfile.TemporaryDirectory() as td:
+            approvals = Path(td) / "editor_approvals.json"
+            candidate_id = "a" * 64
+            approvals.write_text(json.dumps({"approvals": [
+                {"candidate_id": candidate_id, "editor_approved": True,
+                 "reviewed_gameplay_context": True, "reviewed_permission_scope": True,
+                 "approved_by": "reviewer", "approved_at": "2026-12-07T12:00:00Z"},
+                {"candidate_id": "b" * 64, "editor_approved": True,
+                 "reviewed_gameplay_context": True, "reviewed_permission_scope": False,
+                 "approved_by": "reviewer", "approved_at": "2026-12-07T12:00:00Z"}
+            ]}), encoding="utf-8")
+            with patch.object(prep, "APPROVALS", approvals):
+                self.assertEqual(prep.approved_candidate_ids(), {candidate_id})
+
+    def test_candidate_fingerprint_changes_when_source_or_timecodes_change(self):
+        from src.prepare_auto_moment import candidate_fingerprint
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "clip.mp4"
+            source.write_bytes(b"approved clip bytes")
+            first = candidate_fingerprint(source, "clip.mp4", 2.0, 8.0, "agreement-1")
+            same = candidate_fingerprint(source, "clip.mp4", 2.0, 8.0, "agreement-1")
+            changed = candidate_fingerprint(source, "clip.mp4", 3.0, 8.0, "agreement-1")
+            self.assertEqual(first, same)
+            self.assertNotEqual(first, changed)
+
     def test_unapproved_candidate_has_no_editor_approval(self):
         topic = {"auto_detected_candidate": True, "editor_approved": False}
         self.assertIsNot(topic.get("editor_approved"), True)
