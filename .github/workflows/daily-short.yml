@@ -10,7 +10,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: pixelvice-daily-short
+  group: pixelvice-publishing
   cancel-in-progress: false
 
 jobs:
