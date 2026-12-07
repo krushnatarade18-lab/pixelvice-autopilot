@@ -1,0 +1,302 @@
+"""Daily entry point: yt-dlp top-video main path, user-clips fallback.
+
+Fallback order
+--------------
+1. Main path: take the ranked candidates from the YouTube Data API
+   discovery (``output/ranked_candidates.json``; discovery + ranking are
+   run first when the file is missing), download the top video with
+   yt-dlp (see ``src/fetch_top_video.py``), detect its best moment with
+   the existing analyze/rank modules, extract a 30-60s clip, render the
+   cinematic Short with ``pipeline.render()`` (which runs the QC gate),
+   and upload it privately with ``pipeline.upload_video()`` (which
+   duplicate-checks via ``state/published_moments.json`` and the daily
+   history). The full download is deleted in a ``finally`` block right
+   after the clip is extracted; only the clip and the final Short are kept.
+2. Fallback path: the user-supplied short-clips flow in
+   ``src/daily_user_clips.py`` (manifest under ``assets/user_clips/``,
+   60s cap, creator attribution, human approval gate in
+   ``editor_approvals.json``). It never auto-approves.
+3. If neither path yields media, print ``no media today`` and exit 0
+   gracefully — the workflow must not fail just because there was
+   nothing to publish.
+
+Safety
+------
+Uploads from this entry point are private-only: the run refuses outright
+when ``PUBLISH_MODE`` is ``public``, and it never sets ``PUBLISH_MODE``
+itself.
+
+Approval honesty: the main path has no human approval step — it runs
+entirely on the user's explicit direction to fetch the creators' videos
+and publish the result privately, with creator attribution in the title
+and description. The rendered metadata records this honestly
+(``editor_approved`` False, ``approval_mode`` ``AUTOMATED_TOP_VIDEO``,
+``human_review_required`` True). The approval gate still applies to the
+user-clips fallback path, and the QC gate and duplicate prevention apply
+to both paths.
+"""
+import argparse
+import asyncio
+import json
+import os
+import subprocess
+from pathlib import Path
+
+try:
+    from src import daily_history
+    from src import daily_user_clips
+    from src import discover_streams
+    from src import fetch_top_video
+    from src import pipeline
+    from src import rank_moments
+    from src.analyze_authorized_clips import analyze_clip, rank_review_windows
+    from src.funny_moment_ai import transcribe_media
+except ModuleNotFoundError:
+    import daily_history
+    import daily_user_clips
+    import discover_streams
+    import fetch_top_video
+    import pipeline
+    import rank_moments
+    from analyze_authorized_clips import analyze_clip, rank_review_windows
+    from funny_moment_ai import transcribe_media
+
+ROOT = Path(__file__).resolve().parents[1]
+CREATORS = ROOT / "creators.json"
+DOWNLOAD_DIR = fetch_top_video.DOWNLOAD_DIR
+CLIP_SECONDS = 60
+MAX_CANDIDATES = fetch_top_video.MAX_CANDIDATES
+ANALYSIS_SECONDS = int(os.getenv("TOP_VIDEO_ANALYSIS_SECONDS", "1800"))
+AGREEMENT_REFERENCE = "TOP_VIDEO_NO_WRITTEN_PERMISSION_RECORDED"
+
+
+def _duration(path):
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+        check=True, capture_output=True, text=True
+    )
+    return float(result.stdout.strip())
+
+
+def ensure_ranked_candidates():
+    """Ranked candidates, running discovery + ranking first if needed."""
+    rows = fetch_top_video.load_ranked_candidates()
+    if rows:
+        return rows
+    print("No ranked candidates file; running discovery and ranking now.")
+    try:
+        discover_streams.discover()
+        rank_moments.main()
+    except Exception as exc:
+        print(f"Discovery/ranking failed: {type(exc).__name__}: {exc}")
+        return []
+    return fetch_top_video.load_ranked_candidates()
+
+
+def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS):
+    """Best AI-ranked moment window in a downloaded video, or None.
+
+    Moment detection reuses the existing analyze/rank modules. Only the
+    first ``analysis_seconds`` (default 30 minutes) are analysed: a full
+    multi-hour VOD would not finish inside the daily workflow window.
+    Returns the top window plus a 30-60s clip window centred on its peak.
+    """
+    total = _duration(video_path)
+    window_end = min(total, float(analysis_seconds))
+    entry = {"_path": video_path, "_start": 0.0, "_end": window_end}
+    windows = analyze_clip(entry)
+    transcript = transcribe_media(video_path, 0.0, window_end)
+    ranked = rank_review_windows(windows, transcript, top_n=8)
+    if not ranked:
+        return None
+    top = ranked[0]
+    peak = (float(top["start_seconds"]) + float(top["end_seconds"])) / 2
+    clip_seconds = min(float(CLIP_SECONDS), total)
+    start = max(0.0, min(peak - clip_seconds / 2, total - clip_seconds))
+    end = start + clip_seconds
+    moment = dict(top)
+    moment.update({
+        "clip_start_seconds": round(start, 2),
+        "clip_end_seconds": round(end, 2),
+        "total_seconds": round(total, 2),
+    })
+    return moment
+
+
+def extract_clip(source, start, end, dest):
+    """Extract a 30-60s clip around a detected moment with ffmpeg."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run([
+        "ffmpeg", "-y", "-ss", f"{float(start):.2f}", "-i", str(source),
+        "-t", f"{float(end) - float(start):.2f}",
+        "-map", "0:v:0", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(dest)
+    ], capture_output=True, text=True)
+    if result.returncode or not dest.is_file() or dest.stat().st_size == 0:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError("Could not extract the moment clip: " + (result.stderr or "")[-800:])
+    return dest
+
+
+def game_for_creator(creator_name):
+    """Game for a creator from creators.json; GTA maps to Grand Theft Auto VI."""
+    if CREATORS.is_file():
+        try:
+            config = json.loads(CREATORS.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            config = {}
+        for channel in config.get("channels", []):
+            if str(channel.get("name", "")).strip() == str(creator_name).strip():
+                games = [str(g).strip() for g in channel.get("games", []) if str(g).strip()]
+                for game in games:
+                    lowered = game.lower()
+                    if "grand theft auto" in lowered or "gta" in lowered:
+                        return "Grand Theft Auto VI"
+                return games[0] if games else "Gaming"
+    return "Gaming"
+
+
+def build_topic(candidate, moment, fingerprint, game):
+    creator = (
+        str(candidate.get("configured_creator") or candidate.get("channel_title") or "the creator").strip()
+    )
+    cues = list(moment.get("reaction_cues") or [])
+    excerpt = " ".join(str(moment.get("transcript_excerpt", "")).split())
+    return {
+        "title": f"A standout {game} moment from {creator}",
+        "game": game,
+        "category": "top_video_moment",
+        "moment_type": "AI_CANDIDATE_REQUIRES_CONTEXT_REVIEW",
+        "creator_name": creator,
+        "setup": f"{creator} posted a video, and this section is the moment the AI review flagged.",
+        "what_happened": excerpt or "The audio rises sharply during this section of the video.",
+        "why_it_landed": (
+            "AI reaction cues detected: " + ", ".join(cues)
+            if cues
+            else "The audio and speech signals make this a review candidate; surrounding context still matters."
+        ),
+        "ai_highlight_score": moment.get("ai_highlight_score", 0),
+        "reaction_cues": cues,
+        "transcript_excerpt": excerpt,
+        "candidate_audio_energy_dbfs": moment.get("audio_energy_dbfs"),
+        "source_url": fetch_top_video.watch_url(candidate),
+        "source_video_id": candidate.get("video_id", ""),
+        "source_title": candidate.get("title", ""),
+        "candidate_id": fingerprint,
+        "editor_approved": False,
+        "editor_approval_id": "",
+        "approval_mode": "AUTOMATED_TOP_VIDEO",
+        "human_review_required": True,
+    }
+
+
+def run_main_path(audio_override=None):
+    """Try the yt-dlp top-video path. Returns the upload receipt or None."""
+    candidates = ensure_ranked_candidates()
+    if not candidates:
+        print("Top-video path: no ranked candidates available.")
+        return None
+    for candidate in candidates[:MAX_CANDIDATES]:
+        video_id = str(candidate.get("video_id", "")).strip()
+        video_path = fetch_top_video.download_candidate(candidate)
+        if video_path is None:
+            continue
+        moment = None
+        clip_path = None
+        try:
+            moment = detect_top_moment(video_path)
+            if moment is None:
+                print(f"No usable moment detected in {video_id}; trying the next candidate.")
+                continue
+            clip_path = DOWNLOAD_DIR / f"clip_{video_id}.mp4"
+            extract_clip(video_path, moment["clip_start_seconds"],
+                         moment["clip_end_seconds"], clip_path)
+            print(f"Extracted {clip_path.name} "
+                  f"({moment['clip_end_seconds'] - moment['clip_start_seconds']:.0f}s "
+                  f"from {video_id}); full download will be deleted.")
+        except Exception as exc:
+            print(f"Could not prepare a clip from {video_id}: {type(exc).__name__}: {exc}; "
+                  "trying the next candidate.")
+            continue
+        finally:
+            fetch_top_video.delete_download(video_path)
+        if moment is None or clip_path is None:
+            continue
+
+        creator = (
+            str(candidate.get("configured_creator") or candidate.get("channel_title") or "the creator").strip()
+        )
+        topic_title = f"A standout {game_for_creator(creator)} moment from {creator}"
+        fingerprint = daily_history.make_fingerprint(
+            video_id, moment["clip_start_seconds"], moment["clip_end_seconds"], topic_title)
+        if daily_history.already_done(fingerprint):
+            print(f"Skipping {video_id}: this moment was already handled; trying the next candidate.")
+            continue
+        topic = build_topic(candidate, moment, fingerprint, game_for_creator(creator))
+        script = pipeline.build_script(topic)
+        if audio_override is not None:
+            audio_path = audio_override
+        else:
+            audio_path = pipeline.OUT / "voice.mp3"
+            pipeline.OUT.mkdir(parents=True, exist_ok=True)
+            asyncio.run(pipeline.make_voice(script, audio_path))
+        gameplay_clip = {
+            "path": clip_path,
+            "start_seconds": 0.0,
+            "end_seconds": float(moment["clip_end_seconds"] - moment["clip_start_seconds"]),
+            "creator_name": creator,
+            "agreement_reference": AGREEMENT_REFERENCE,
+            "attribution_required": True,
+            "attribution_text": f"Gameplay clip: {creator}",
+        }
+        footage_note = (
+            f"Top-ranked creator video from {creator}, downloaded with yt-dlp "
+            "(720p cap) at the user's explicit direction, with creator attribution. "
+            "No written reuse permission is recorded for this video."
+        )
+        pipeline.render(topic, script, audio_path,
+                        gameplay_clips=[gameplay_clip], footage_note=footage_note)
+        receipt = pipeline.upload_video()
+        print(f"Top-video path complete: uploaded {receipt.get('video_id')} "
+              f"(privacy: {receipt.get('privacy_status')}).")
+        return receipt
+    print("Top-video path: no candidate produced a usable clip.")
+    return None
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Daily Pixelvice Short: yt-dlp top-video path, user-clips fallback.")
+    parser.add_argument("--audio", type=Path, default=None,
+                        help="Use this narration audio file instead of generating TTS (for testing).")
+    args = parser.parse_args(argv)
+
+    if os.getenv("PUBLISH_MODE", "private").lower() == "public":
+        raise SystemExit(
+            "Refusing to run: PUBLISH_MODE is 'public'. Uploads from the "
+            "daily path are private-only. Unset PUBLISH_MODE (or set it "
+            "to 'private') before running."
+        )
+
+    receipt = run_main_path(audio_override=args.audio)
+    if receipt is not None:
+        return 0
+
+    print("Top-video path yielded no media; trying the user-clips fallback.")
+    fallback_argv = ["--audio", str(args.audio)] if args.audio is not None else []
+    try:
+        fallback_receipt = daily_user_clips.main(fallback_argv)
+    except SystemExit as exc:
+        print(f"User-clips fallback stopped (exit {exc.code}); no media today.")
+        print("no media today")
+        return 0
+    if fallback_receipt is not None:
+        return 0
+    print("no media today")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

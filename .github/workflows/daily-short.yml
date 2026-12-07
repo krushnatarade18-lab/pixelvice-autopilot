@@ -6,6 +6,9 @@ on:
     paths:
       - "src/download_latest_live_scan.py"
       - "src/pipeline.py"
+      - "src/daily_run.py"
+      - "src/fetch_top_video.py"
+      - "requirements.txt"
       - ".github/workflows/daily-short.yml"
       - ".github/workflows/approve-candidate.yml"
   schedule:
@@ -108,13 +111,20 @@ jobs:
       - name: Generate and upload Short
         if: steps.scan.outputs.has_clips == 'true'
         run: python src/pipeline.py
+      - name: Run daily top-video path when no authorized feed is available
+        id: dailyrun
+        if: steps.scan.outputs.has_clips != 'true'
+        env:
+          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+        run: python src/daily_run.py
       - name: Persist verified upload fingerprint to prevent future duplicates
-        if: success() && steps.scan.outputs.has_clips == 'true'
+        if: success()
         run: |
           if [ -f state/published_moments.json ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add state/published_moments.json
+            if [ -f state/daily_history.json ]; then git add state/daily_history.json; fi
             if ! git diff --cached --quiet; then
               git commit -m "Record verified Pixelvice upload fingerprint"
               git push
@@ -126,7 +136,7 @@ jobs:
           fi
       - name: Explain why daily render was skipped
         if: steps.scan.outputs.has_clips != 'true'
-        run: echo "No permission-checked gameplay feed is available. No placeholder Short was rendered or uploaded."
+        run: echo "No permission-checked gameplay feed was available; the daily top-video path ran instead (see its logs). No placeholder Short was rendered or uploaded from the authorized feed."
       - name: Save rendered video as workflow artifact
         if: always()
         uses: actions/upload-artifact@v4

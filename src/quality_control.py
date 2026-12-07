@@ -1,0 +1,259 @@
+"""Dedicated quality-control gate for a rendered PixelVice final MP4.
+
+Stdlib + ffprobe/ffmpeg subprocesses only; no new dependencies.
+
+The structural checks mirror ``src.pipeline.validate_render_media``
+exactly (same thresholds, same messages), and this module adds
+non-black / non-silent sanity checks so a blank render can never reach
+upload. Every check is fail-closed: a missing file, a missing binary,
+or a filter error is reported as a failure reason, never raised as an
+unhandled exception.
+
+Importable both ways::
+
+    from src.quality_control import check_final_mp4
+    from quality_control import check_final_mp4   # with src/ on sys.path
+"""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+EXPECTED_WIDTH = 1080
+EXPECTED_HEIGHT = 1920
+EXPECTED_FPS = 25.0
+FPS_TOLERANCE = 0.25
+DEFAULT_DURATION_RANGE = (44.0, 61.0)
+MIN_AUDIO_SAMPLE_RATE = 22050
+AUDIO_COVERAGE_TOLERANCE_S = 1.0
+
+# A frame counts as black when at least this fraction of its pixels are
+# below the black threshold; a segment counts once it lasts this long.
+BLACK_MIN_DURATION_S = 1.0
+BLACK_PIC_THRESHOLD = 0.98
+# Fail when at least this fraction of the video is black / silent.
+BLACK_FRACTION_FAIL = 0.90
+SILENCE_NOISE = "-50dB"
+SILENCE_MIN_DURATION_S = 1.0
+SILENCE_FRACTION_FAIL = 0.90
+
+_BLACK_DURATION_RE = re.compile(r"black_duration:\s*([0-9]+(?:\.[0-9]+)?)")
+_SILENCE_DURATION_RE = re.compile(r"silence_duration:\s*([0-9]+(?:\.[0-9]+)?)")
+
+_FFPROBE_ENTRIES = (
+    "stream=codec_type,width,height,r_frame_rate,sample_rate,channels,duration"
+)
+
+
+def probe_media_info(path):
+    """Run ffprobe and return the parsed JSON dict for *path*.
+
+    Raises FileNotFoundError when the file does not exist and
+    RuntimeError when ffprobe is missing, fails, or returns bad JSON.
+    Callers that must never raise should use :func:`check_final_mp4`.
+    """
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Media file not found: {path}")
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error",
+             "-show_entries", _FFPROBE_ENTRIES,
+             "-show_entries", "format=duration",
+             "-of", "json", str(path)],
+            check=True, capture_output=True, text=True, timeout=120,
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError("ffprobe is not available on PATH.") from exc
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "").strip()
+        raise RuntimeError(f"ffprobe failed on {path}: {detail or exc}") from exc
+    try:
+        return json.loads(probe.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"ffprobe returned invalid JSON for {path}.") from exc
+
+
+def check_media_info(media_info, expected_duration_range=DEFAULT_DURATION_RANGE):
+    """Structural checks on a parsed ffprobe dict (no file access).
+
+    Mirrors ``src.pipeline.validate_render_media``. Returns
+    ``(reasons, details)``: every failed check appends a human-readable
+    reason, all checks run even after failures, and ``details`` carries
+    the measured values (duration, fps, sample_rate, channels, ...).
+    """
+    low, high = expected_duration_range
+    reasons = []
+    streams = media_info.get("streams", []) or []
+    video = next((row for row in streams if row.get("codec_type") == "video"), None)
+    audio = next((row for row in streams if row.get("codec_type") == "audio"), None)
+    try:
+        duration = float(media_info.get("format", {}).get("duration", 0) or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+
+    width = video.get("width") if video else None
+    height = video.get("height") if video else None
+    try:
+        numerator, denominator = video.get("r_frame_rate", "0/1").split("/")
+        fps = float(numerator) / float(denominator)
+    except (ValueError, ZeroDivisionError, AttributeError):
+        fps = 0.0
+    try:
+        sample_rate = int(audio.get("sample_rate", 0) or 0) if audio else 0
+    except (TypeError, ValueError):
+        sample_rate = 0
+    try:
+        channels = int(audio.get("channels", 0) or 0) if audio else 0
+    except (TypeError, ValueError):
+        channels = 0
+    audio_duration = None
+    if audio is not None:
+        try:
+            audio_duration = float(audio.get("duration", duration) or duration)
+        except (TypeError, ValueError):
+            audio_duration = duration
+
+    if video is None:
+        reasons.append("No video stream found in the MP4.")
+    if audio is None:
+        reasons.append("No audio stream found in the MP4.")
+    if video is not None and (width, height) != (EXPECTED_WIDTH, EXPECTED_HEIGHT):
+        reasons.append(
+            f"Output must be {EXPECTED_WIDTH}x{EXPECTED_HEIGHT} vertical, "
+            f"got {width}x{height}."
+        )
+    if video is not None and abs(fps - EXPECTED_FPS) > FPS_TOLERANCE:
+        reasons.append(f"expected {EXPECTED_FPS:.0f} FPS, got {fps:.2f}.")
+    if not low <= duration <= high:
+        reasons.append(
+            f"expected a {low:g}-{high:g} second Short, got {duration:.2f}s."
+        )
+    if audio is not None and (sample_rate < MIN_AUDIO_SAMPLE_RATE or channels < 1):
+        reasons.append(
+            "Audio stream sample rate or channel count is invalid "
+            f"(sample_rate={sample_rate}, channels={channels})."
+        )
+    if audio is not None and audio_duration is not None:
+        if abs(audio_duration - duration) > AUDIO_COVERAGE_TOLERANCE_S:
+            reasons.append(
+                "audio does not cover the rendered video duration "
+                f"(audio {audio_duration:.2f}s vs video {duration:.2f}s)."
+            )
+
+    details = {
+        "duration": duration,
+        "fps": fps,
+        "width": width,
+        "height": height,
+        "sample_rate": sample_rate,
+        "channels": channels,
+        "audio_duration": audio_duration,
+        "video_stream": video is not None,
+        "audio_stream": audio is not None,
+    }
+    return reasons, details
+
+
+def _run_ffmpeg_filter(path, filter_args):
+    """Run ffmpeg with a detection filter; return (stderr, error).
+
+    ``error`` is None on success; otherwise a human-readable message
+    describing why the filter could not run (fail closed, never raise).
+    """
+    cmd = ["ffmpeg", "-v", "info", "-i", str(path)] + filter_args + ["-f", "null", "-"]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except FileNotFoundError:
+        return None, "ffmpeg is not available on PATH."
+    except subprocess.TimeoutExpired:
+        return None, "ffmpeg detection filter timed out."
+    if result.returncode != 0:
+        tail = (result.stderr or "").strip().splitlines()
+        hint = f": {tail[-1]}" if tail else ""
+        return None, f"ffmpeg detection filter failed (exit code {result.returncode}{hint})."
+    return result.stderr or "", None
+
+
+def _check_black_frames(path, duration, details, reasons):
+    stderr, error = _run_ffmpeg_filter(path, [
+        "-vf", f"blackdetect=d={BLACK_MIN_DURATION_S}:pic_th={BLACK_PIC_THRESHOLD}",
+        "-an",
+    ])
+    if error is not None:
+        reasons.append(f"Black-frame check could not run: {error}")
+        return
+    black_seconds = sum(float(m) for m in _BLACK_DURATION_RE.findall(stderr))
+    black_fraction = (black_seconds / duration) if duration > 0 else 0.0
+    details["black_seconds"] = round(black_seconds, 3)
+    details["black_fraction"] = round(black_fraction, 4)
+    if black_fraction >= BLACK_FRACTION_FAIL:
+        reasons.append(
+            f"Video is mostly black: {black_fraction:.0%} of the video "
+            f"({black_seconds:.1f}s of {duration:.1f}s) is black."
+        )
+
+
+def _check_silence(path, audio_duration, details, reasons):
+    stderr, error = _run_ffmpeg_filter(path, [
+        "-af", f"silencedetect=noise={SILENCE_NOISE}:d={SILENCE_MIN_DURATION_S}",
+        "-vn",
+    ])
+    if error is not None:
+        reasons.append(f"Silence check could not run: {error}")
+        return
+    silence_seconds = sum(float(m) for m in _SILENCE_DURATION_RE.findall(stderr))
+    silence_fraction = (silence_seconds / audio_duration) if audio_duration and audio_duration > 0 else 0.0
+    details["silence_seconds"] = round(silence_seconds, 3)
+    details["silence_fraction"] = round(silence_fraction, 4)
+    if silence_fraction >= SILENCE_FRACTION_FAIL:
+        reasons.append(
+            f"Audio is silent for {silence_fraction:.0%} of the video "
+            f"({silence_seconds:.1f}s of {audio_duration:.1f}s)."
+        )
+
+
+def check_final_mp4(path, expected_duration_range=DEFAULT_DURATION_RANGE):
+    """Full QC gate for a rendered MP4.
+
+    Returns ``{"passed": bool, "reasons": [str, ...], "details": {...}}``.
+    Never raises for a missing/unreadable file, a missing ffprobe/ffmpeg
+    binary, or a failing filter run: those are FAIL results with a reason.
+    """
+    path = Path(path)
+    if not path.is_file():
+        return {
+            "passed": False,
+            "reasons": [f"File not found or not readable: {path}"],
+            "details": {},
+        }
+    try:
+        media_info = probe_media_info(path)
+    except (OSError, RuntimeError) as exc:
+        return {"passed": False, "reasons": [str(exc)], "details": {}}
+
+    reasons, details = check_media_info(media_info, expected_duration_range)
+    if details["video_stream"]:
+        _check_black_frames(path, details["duration"], details, reasons)
+    if details["audio_stream"]:
+        _check_silence(path, details["audio_duration"] or details["duration"], details, reasons)
+    return {"passed": not reasons, "reasons": reasons, "details": details}
+
+
+def main(argv=None):
+    """CLI: ``python -m src.quality_control <file.mp4>``; exit 0/1."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 1:
+        print("Usage: python -m src.quality_control <file.mp4>", file=sys.stderr)
+        return 2
+    result = check_final_mp4(args[0])
+    print("PASS" if result["passed"] else "FAIL", args[0])
+    for reason in result["reasons"]:
+        print(f" - {reason}")
+    return 0 if result["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

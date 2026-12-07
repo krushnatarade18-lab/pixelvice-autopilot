@@ -17,6 +17,11 @@ try:
 except ImportError:
     from shorts_edit import render_heavy_short
 
+try:
+    from .daily_history import already_done as daily_history_done, find_entry as find_daily_history_entry, record as record_daily_history
+except ImportError:
+    from daily_history import already_done as daily_history_done, find_entry as find_daily_history_entry, record as record_daily_history
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "output"
 W, H = 1080, 1920
@@ -259,35 +264,23 @@ def validate_edit_timeline(timeline, actual_duration):
 
 
 def validate_render_media(media_info):
-    streams = media_info.get("streams", [])
-    video = next((row for row in streams if row.get("codec_type") == "video"), None)
-    audio = next((row for row in streams if row.get("codec_type") == "audio"), None)
-    duration = float(media_info.get("format", {}).get("duration", 0))
-    if not video or not audio:
-        raise RuntimeError("Preflight failed: MP4 must contain both video and audio streams.")
-    if (video.get("width"), video.get("height")) != (1080, 1920):
-        raise RuntimeError("Preflight failed: output must be 1080x1920 vertical.")
+    # Structural checks live in src.quality_control so the render gate and
+    # the final-MP4 gate can never drift apart; this stays a thin wrapper
+    # so existing callers keep the same return value and error style.
     try:
-        numerator, denominator = video.get("r_frame_rate", "0/1").split("/")
-        fps = float(numerator) / float(denominator)
-    except (ValueError, ZeroDivisionError, AttributeError):
-        fps = 0.0
-    if abs(fps - 25.0) > 0.25:
-        raise RuntimeError(f"Preflight failed: expected 25 FPS, got {fps:.2f}.")
-    sample_rate = int(audio.get("sample_rate", 0) or 0)
-    channels = int(audio.get("channels", 0) or 0)
-    if sample_rate < 22050 or channels < 1:
-        raise RuntimeError("Preflight failed: audio stream sample rate or channel count is invalid.")
-    if not 44.0 <= duration <= 61.0:
-        raise RuntimeError(f"Preflight failed: expected a 45-60 second Short, got {duration:.2f}s.")
-    audio_duration = float(audio.get("duration", duration) or duration)
-    if abs(audio_duration - duration) > 1.0:
-        raise RuntimeError("Preflight failed: audio does not cover the rendered video duration.")
-    return {"duration": duration, "fps": fps, "sample_rate": sample_rate, "channels": channels}
+        from .quality_control import check_media_info
+    except ImportError:
+        from quality_control import check_media_info
+    reasons, details = check_media_info(media_info)
+    if reasons:
+        raise RuntimeError("Preflight failed: " + "; ".join(reasons))
+    return {"duration": details["duration"], "fps": details["fps"],
+            "sample_rate": details["sample_rate"], "channels": details["channels"]}
 
-def render(topic, script, audio_path):
+def render(topic, script, audio_path, gameplay_clips=None, footage_note=None):
     OUT.mkdir(exist_ok=True)
-    gameplay_clips = get_licensed_gameplay_clips()
+    if gameplay_clips is None:
+        gameplay_clips = get_licensed_gameplay_clips()
     attribution_lines = []
     for clip in gameplay_clips:
         if clip.get("attribution_required"):
@@ -316,6 +309,13 @@ def render(topic, script, audio_path):
     actual_duration = media_quality["duration"]
     timeline = json.loads((OUT / "edit_timeline.json").read_text(encoding="utf-8"))
     scenes = validate_edit_timeline(timeline, actual_duration)
+    try:
+        from .quality_control import check_final_mp4
+    except ImportError:
+        from quality_control import check_final_mp4
+    quality_control = check_final_mp4(OUT / "pixelvice_short.mp4")
+    if not quality_control["passed"]:
+        raise RuntimeError("Preflight failed: quality control: " + "; ".join(quality_control["reasons"]))
     (OUT / "preflight.json").write_text(json.dumps({
         "status": "PASS",
         "duration_seconds": round(actual_duration, 2),
@@ -325,6 +325,7 @@ def render(topic, script, audio_path):
         "audio_channels": media_quality["channels"],
         "video_stream": True,
         "audio_stream": True,
+        "quality_control": {"passed": quality_control["passed"], "reasons": quality_control["reasons"]},
         "timeline_file": "edit_timeline.json",
         "timeline_scene_count": len(scenes),
         "timeline_covers_full_video": True,
@@ -344,13 +345,17 @@ def render(topic, script, audio_path):
         "expected_footage_coverage_percent": round(100 * sum(1 for row in scenes if row.get("source_file")) / len(scenes), 1) if gameplay_clips else 0
     }, indent=2), encoding="utf-8")
     (OUT / "script.txt").write_text(script, encoding="utf-8")
+    footage_sentence = (
+        footage_note.strip() + " " if footage_note
+        else "Any creator footage used is listed in the permission-checked media manifest. "
+    )
     (OUT / "metadata.json").write_text(json.dumps({
         "title": topic["title"] + " | Pixelvice Gaming Moments #Shorts",
         "content_fingerprint": content_fingerprint(topic),
         "description": (
             f"Original commentary and analysis about {topic.get('game', 'gaming')} and international livestream culture. "
             "Edited with fast cuts, captions, reframing and original sound design. "
-            "Any creator footage used is listed in the permission-checked media manifest. "
+            f"{footage_sentence}"
             "A public stream link is not proof of reuse permission."
             f"{attribution_note}\n\n#Gaming #StreamerMoments #Shorts"
         ),
@@ -532,6 +537,24 @@ def upload_video():
         print("Duplicate prevented using persistent published-moment state:", previous["video_id"])
         return receipt
 
+    if daily_history_done(fingerprint):
+        daily_entry = find_daily_history_entry(fingerprint) or {}
+        receipt = {
+            "video_id": daily_entry.get("video_id", ""),
+            "title": daily_entry.get("title") or meta["title"],
+            "privacy_status": "public" if PUBLISH_MODE == "public" else "private",
+            "upload_status": "already_published",
+            "verified": True,
+            "duplicate_prevented": True,
+            "content_fingerprint": fingerprint,
+            "verified_at_utc": daily_entry.get("recorded_at_utc") or __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "render_file": "pixelvice_short.mp4",
+            "render_bytes": video_path.stat().st_size
+        }
+        (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        print("Duplicate prevented using daily-run history:", receipt["video_id"] or fingerprint)
+        return receipt
+
     existing = find_existing_youtube_moment(youtube, fingerprint)
     if existing:
         existing_id = existing.get("id")
@@ -581,6 +604,7 @@ def upload_video():
     })
     (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     record_published_moment(fingerprint, receipt)
+    record_daily_history(fingerprint, {"status": "published", "title": receipt["title"], "video_id": video_id})
     print("YouTube upload verified:", video_id, "| privacy:", receipt["privacy_status"])
     return receipt
 
