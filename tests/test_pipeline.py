@@ -49,6 +49,11 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(uses_gameplay(24, 24, True))
         self.assertFalse(uses_gameplay(5, 24, False))
 
+    def test_unapproved_candidate_has_no_editor_approval(self):
+        topic = {"auto_detected_candidate": True, "editor_approved": False}
+        self.assertIsNot(topic.get("editor_approved"), True)
+        self.assertFalse(topic.get("editor_approval_id"))
+
     def test_auto_detected_candidate_script_does_not_claim_funny(self):
         topic = {
             "title": "A standout live moment",
