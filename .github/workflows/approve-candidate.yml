@@ -48,6 +48,18 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
+      - name: Validate approval inputs before setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_ID" =~ ^[0-9a-fA-F]{64}$ ]] || {
+            echo "candidate_id must be exactly 64 hexadecimal characters."
+            exit 1
+          }
+          [[ "$SCAN_RUN_ID" =~ ^[1-9][0-9]*$ ]] || {
+            echo "scan_run_id must be a positive numeric GitHub Actions run ID."
+            exit 1
+          }
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
