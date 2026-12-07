@@ -6,6 +6,7 @@ manifest remains the sole footage authorization source.
 """
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 
