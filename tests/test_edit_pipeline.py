@@ -113,6 +113,38 @@ class EditPipelineTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(RuntimeError, "agreement reference"):
             validate_edit_timeline({"scene_count": 24, "scenes": scenes}, 48.0)
+    def test_timeline_rejects_gameplay_visual_without_source_file(self):
+        scenes = [
+            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
+             "motion": "punch_in_left",
+             "visual_type": "authorized_gameplay_with_hud" if i == 5 else "original_motion_graphic"}
+            for i in range(1, 25)
+        ]
+        with self.assertRaisesRegex(RuntimeError, "missing its source file"):
+            validate_edit_timeline({"scene_count": 24, "scenes": scenes}, 48.0)
+
+    def test_timeline_rejects_gameplay_count_mismatch(self):
+        scenes = [
+            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
+             "motion": "punch_in_left", "visual_type": "original_motion_graphic"}
+            for i in range(1, 25)
+        ]
+        with self.assertRaisesRegex(RuntimeError, "gameplay scene count"):
+            validate_edit_timeline({"scene_count": 24, "gameplay_scene_count": 1, "scenes": scenes}, 48.0)
+
+    def test_timeline_rejects_absolute_source_paths(self):
+        scenes = [
+            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
+             "motion": "punch_in_left",
+             "visual_type": "authorized_gameplay_with_hud" if i == 2 else "original_motion_graphic",
+             "source_file": "/tmp/private/clip.mp4" if i == 2 else None,
+             "source_in_seconds": 1 if i == 2 else None,
+             "source_out_seconds": 3 if i == 2 else None,
+             "agreement_reference": "AGREEMENT-1" if i == 2 else None}
+            for i in range(1, 25)
+        ]
+        with self.assertRaisesRegex(RuntimeError, "basename"):
+            validate_edit_timeline({"scene_count": 24, "scenes": scenes}, 48.0)
     def test_timeline_rejects_incomplete_video_coverage(self):
         scenes = [
             {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
