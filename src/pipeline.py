@@ -447,6 +447,39 @@ def record_published_moment(fingerprint, receipt):
     return True
 
 
+
+def find_existing_youtube_moment(youtube, fingerprint):
+    """Recover idempotency when YouTube upload succeeded but git state push did not."""
+    channel = youtube.channels().list(part="contentDetails", mine=True).execute()
+    channels = channel.get("items", [])
+    if not channels:
+        raise RuntimeError("Duplicate upload check failed: authenticated channel not found.")
+    uploads_id = channels[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+    page_token = None
+    marker = f"[pixelvice-moment:{fingerprint}]"
+    for _ in range(5):
+        page = youtube.playlistItems().list(
+            part="contentDetails", playlistId=uploads_id,
+            maxResults=50, pageToken=page_token
+        ).execute()
+        ids = [
+            item.get("contentDetails", {}).get("videoId")
+            for item in page.get("items", [])
+        ]
+        ids = [video_id for video_id in ids if video_id]
+        if ids:
+            videos = youtube.videos().list(
+                part="snippet,status", id=",".join(ids)
+            ).execute()
+            for item in videos.get("items", []):
+                if marker in item.get("snippet", {}).get("description", ""):
+                    return item
+        page_token = page.get("nextPageToken")
+        if not page_token:
+            break
+    return None
+
+
 def upload_video():
     required = ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"]
     missing = [k for k in required if not os.getenv(k)]
@@ -497,6 +530,23 @@ def upload_video():
         }
         (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         print("Duplicate prevented using persistent published-moment state:", previous["video_id"])
+        return receipt
+
+    existing = find_existing_youtube_moment(youtube, fingerprint)
+    if existing:
+        existing_id = existing.get("id")
+        verification = youtube.videos().list(part="snippet,status", id=existing_id).execute()
+        receipt = validate_upload_verification(existing_id, verification)
+        receipt.update({
+            "duplicate_prevented": True,
+            "content_fingerprint": fingerprint,
+            "verified_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "render_file": "pixelvice_short.mp4",
+            "render_bytes": video_path.stat().st_size
+        })
+        (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\\n", encoding="utf-8")
+        record_published_moment(fingerprint, receipt)
+        print("Duplicate prevented using YouTube upload history:", existing_id)
         return receipt
 
     media = MediaFileUpload(str(video_path), mimetype="video/mp4", resumable=True, chunksize=8 * 1024 * 1024)
