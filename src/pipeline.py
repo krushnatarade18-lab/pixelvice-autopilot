@@ -472,7 +472,7 @@ def upload_video():
     marker = f"[pixelvice-moment:{fingerprint}]"
     body = {
         "snippet": {"title": meta["title"][:100],
-                    "description": meta["description"] + "\\n\\n" + marker,
+                    "description": meta["description"] + "\n\n" + marker,
                     "tags": meta["tags"], "categoryId": "20"},
         "status": {"privacyStatus": "public" if PUBLISH_MODE == "public" else "private",
                    "selfDeclaredMadeForKids": False}
