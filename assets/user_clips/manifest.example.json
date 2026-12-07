@@ -1,0 +1,10 @@
+{
+  "clips": [
+    {
+      "file": "assets/user_clips/example_clip.mp4",
+      "creator_name": "Original creator name",
+      "source_url": "https://www.youtube.com/watch?v=VIDEO_ID",
+      "transformative_use": true
+    }
+  ]
+}
