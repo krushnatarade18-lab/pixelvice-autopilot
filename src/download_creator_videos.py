@@ -24,8 +24,8 @@ VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
 
 class HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if urlparse(newurl).scheme.lower() != "https":
-            raise RuntimeError("Blocked non-HTTPS redirect.")
+        if not public_https_url(newurl):
+            raise RuntimeError("Blocked unsafe or non-HTTPS redirect.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -95,8 +95,13 @@ def download_one(row, index, opener):
     if total < 100_000:
         partial.unlink(missing_ok=True)
         raise ValueError("Downloaded file is unexpectedly small.")
-    digest = hashlib.sha256(partial.read_bytes()).hexdigest()
-    final = DEST / f"{row.get('creator_name','creator').lower().replace(' ','-')[:32]}-{digest[:12]}.mp4"
+    hasher = hashlib.sha256()
+    with partial.open("rb") as downloaded:
+        for chunk in iter(lambda: downloaded.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    digest = hasher.hexdigest()
+    slug = "".join(ch.lower() if ch.isalnum() or ch in "-_" else "-" for ch in str(row.get("creator_name", "creator")))[:32].strip("-") or "creator"
+    final = DEST / f"{slug}-{digest[:12]}.mp4"
     partial.replace(final)
     duration = video_duration(final)
     if duration < 60:
