@@ -162,6 +162,8 @@ def validate_gameplay_source(clip, media_info=None):
 
 
 def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root):
+    Path(temp_root).mkdir(parents=True, exist_ok=True)
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     # 24 editorial beats: a visual change about every 2.5 seconds.
     # With approved footage available, 20 of 24 beats use real gameplay.
     title = topic["title"].strip()
