@@ -164,3 +164,14 @@ Never put credentials or private feed URLs in code or chat.
 - The workflow downloads the full creator-supplied video (up to 2 GB per source), scans audio/transcript cues, then exports up to five separate 60- or 90-second candidate MP4s as a downloadable Actions artifact.
 - AI ranks reaction-language and audio-energy signals; it cannot reliably understand visual humour. Watch the exported candidates and check context before using them. This workflow does not publish automatically.
 - If a creator only shared a YouTube watch-page URL and has not provided a direct download/file, ask them to provide the media file or an authorized direct download link. Do not use third-party downloaders.
+
+
+## User-supplied short-excerpt review mode (new)
+- Run **Actions → Scan User-Supplied Short Clips → Run workflow**.
+- This mode does not fetch or download third-party videos. Supply a short clip file yourself in `assets/user_clips/`; each input file must be 60 seconds or shorter. The default exported excerpt is 30 seconds; 60 seconds is the maximum.
+- Copy `assets/user_clips/manifest.example.json` to `assets/user_clips/manifest.json`, then set each entry's `file`, `creator_name`, `source_url`, and `transformative_use: true`. This flag records your editorial intention only; it is not proof of fair use, permission, or platform compliance.
+- The workflow ranks audio/transcript signals and exports up to five review MP4s. Each has visible creator attribution, a sidecar review record, `human_review_required: true`, and `editor_approved: false`. It does not upload or publish anything.
+- Important: this repository has been public in the past. **Do not commit creator clips or private media to a public repository.** Make the repository private before adding any video file, or use only footage that is already safe to make public. The manifest example contains no actual video.
+- A YouTube watch-page URL is attribution/context only; it is not downloaded. To provide input, attach the actual short MP4/MOV/WebM file in a private repository under `assets/user_clips/`. Do not use third-party downloaders or attempt to bypass platform download controls.
+- The daily uploader's automatic approval default is now `false`. Existing approval workflow is separate and must be run manually; the uploader defaults to `private`. The new short-excerpt scan workflow itself never calls the uploader.
+
