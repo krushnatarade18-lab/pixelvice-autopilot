@@ -1,7 +1,14 @@
 import json
 import subprocess
 import tempfile
+import sys
 from pathlib import Path
+
+# Running a script from scripts/ puts that folder, not the repository root,
+# at sys.path[0]. Add the checkout root so `src` imports work in CI and locally.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from src.shorts_edit import _make_original_audio_bed, render_heavy_short
 
