@@ -1,0 +1,60 @@
+name: Pixelvice Setup Readiness Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check configured secrets without exposing values
+        env:
+          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          AUTHORIZED_STREAM_SOURCES_JSON: ${{ secrets.AUTHORIZED_STREAM_SOURCES_JSON }}
+        run: |
+          python - <<'PY'
+          import json, os
+          checks = {
+              "YOUTUBE_DATA_API_KEY": bool(os.getenv("YOUTUBE_DATA_API_KEY")),
+              "YOUTUBE_CLIENT_ID": bool(os.getenv("YOUTUBE_CLIENT_ID")),
+              "YOUTUBE_CLIENT_SECRET": bool(os.getenv("YOUTUBE_CLIENT_SECRET")),
+              "YOUTUBE_REFRESH_TOKEN": bool(os.getenv("YOUTUBE_REFRESH_TOKEN")),
+              "AUTHORIZED_STREAM_SOURCES_JSON": bool(os.getenv("AUTHORIZED_STREAM_SOURCES_JSON")),
+          }
+          for name, present in checks.items():
+              print(f"{name}: {'CONFIGURED' if present else 'MISSING'}")
+          feed_raw = os.getenv("AUTHORIZED_STREAM_SOURCES_JSON", "").strip()
+          if feed_raw:
+              try:
+                  rows = json.loads(feed_raw)
+                  if not isinstance(rows, list):
+                      raise ValueError("expected JSON array")
+                  eligible = [
+                      x for x in rows if isinstance(x, dict)
+                      and x.get("permission_confirmed") is True
+                      and x.get("permission_scope_checked") is True
+                      and x.get("creator_name") and x.get("stream_url")
+                      and x.get("agreement_reference") and x.get("license")
+                      and {"editing", "commentary", "monetized_youtube"}.issubset(set(x.get("permitted_uses", [])))
+                      and "YouTube" in x.get("platforms", [])
+                  ]
+                  print(f"Feed secret JSON: VALID ARRAY ({len(rows)} entries; {len(eligible)} permission-complete entries)")
+              except Exception as exc:
+                  print(f"Feed secret JSON: INVALID ({type(exc).__name__})")
+                  raise SystemExit(1)
+          else:
+              print("Feed secret JSON: NOT CONFIGURED")
+          upload_ready = all(checks[k] for k in (
+              "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"
+          ))
+          discovery_ready = checks["YOUTUBE_DATA_API_KEY"]
+          print(f"Discovery readiness: {'READY' if discovery_ready else 'WAITING'}")
+          print(f"Upload credential readiness: {'READY' if upload_ready else 'WAITING'}")
+          print("Note: configured secrets do not prove that a feed is reachable or that a permission agreement is valid.")
+          PY
