@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.pipeline import validate_edit_timeline
+from src.pipeline import validate_edit_timeline, validate_render_media
 from src.shorts_edit import uses_gameplay, validate_gameplay_source
 
 
@@ -40,6 +40,31 @@ class EditPipelineTests(unittest.TestCase):
             clip = {"path": path, "start_seconds": 2, "end_seconds": 8}
             info = {"streams": [{"codec_type": "video"}], "format": {"duration": "10"}}
             self.assertEqual(validate_gameplay_source(clip, info), 10.0)
+    def test_render_preflight_accepts_vertical_25fps_with_audio(self):
+        info = {"format": {"duration": "48.0"}, "streams": [
+            {"codec_type": "video", "width": 1080, "height": 1920, "r_frame_rate": "25/1"},
+            {"codec_type": "audio", "sample_rate": "48000", "channels": 2, "duration": "48.0"}
+        ]}
+        result = validate_render_media(info)
+        self.assertEqual(result["fps"], 25.0)
+        self.assertEqual(result["sample_rate"], 48000)
+
+    def test_render_preflight_rejects_wrong_frame_rate(self):
+        info = {"format": {"duration": "48.0"}, "streams": [
+            {"codec_type": "video", "width": 1080, "height": 1920, "r_frame_rate": "30/1"},
+            {"codec_type": "audio", "sample_rate": "48000", "channels": 2, "duration": "48.0"}
+        ]}
+        with self.assertRaisesRegex(RuntimeError, "25 FPS"):
+            validate_render_media(info)
+
+    def test_render_preflight_rejects_audio_that_ends_early(self):
+        info = {"format": {"duration": "48.0"}, "streams": [
+            {"codec_type": "video", "width": 1080, "height": 1920, "r_frame_rate": "25/1"},
+            {"codec_type": "audio", "sample_rate": "48000", "channels": 2, "duration": "40.0"}
+        ]}
+        with self.assertRaisesRegex(RuntimeError, "audio does not cover"):
+            validate_render_media(info)
+
     def test_timeline_must_have_24_scenes_and_cover_full_video(self):
         scenes = [
             {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2}
