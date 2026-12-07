@@ -22,16 +22,20 @@ Fallback order
 
 Safety
 ------
-Uploads from this entry point are private-only: the run refuses outright
-when ``PUBLISH_MODE`` is ``public``, and it never sets ``PUBLISH_MODE``
-itself.
+Direct publish: the owner directed on 2026-12-07 that the daily Short
+goes straight to Public with no approval step and no human review — he
+has no time to review. ``PUBLISH_MODE`` ``public`` is therefore allowed
+here. The only gate left is QC: ``pipeline.render()`` runs the
+``check_final_mp4`` gate before any upload, so a QC failure means no
+upload at all (and ``no media today`` is reported). This entry point
+never sets ``PUBLISH_MODE`` itself; the workflow sets it.
 
 Approval honesty: the main path has no human approval step — it runs
 entirely on the user's explicit direction to fetch the creators' videos
-and publish the result privately, with creator attribution in the title
+and publish the result directly, with creator attribution in the title
 and description. The rendered metadata records this honestly
 (``editor_approved`` False, ``approval_mode`` ``AUTOMATED_TOP_VIDEO``,
-``human_review_required`` True). The approval gate still applies to the
+``human_review_required`` False). The approval gate still applies to the
 user-clips fallback path, and the QC gate and duplicate prevention apply
 to both paths.
 """
@@ -188,7 +192,7 @@ def build_topic(candidate, moment, fingerprint, game):
         "editor_approved": False,
         "editor_approval_id": "",
         "approval_mode": "AUTOMATED_TOP_VIDEO",
-        "human_review_required": True,
+        "human_review_required": False,  # Owner directed 2026-12-07: direct publish, no review.
     }
 
 
@@ -273,13 +277,9 @@ def main(argv=None):
                         help="Use this narration audio file instead of generating TTS (for testing).")
     args = parser.parse_args(argv)
 
-    if os.getenv("PUBLISH_MODE", "private").lower() == "public":
-        raise SystemExit(
-            "Refusing to run: PUBLISH_MODE is 'public'. Uploads from the "
-            "daily path are private-only. Unset PUBLISH_MODE (or set it "
-            "to 'private') before running."
-        )
-
+    # Direct publish is the owner's explicit direction (2026-12-07): no
+    # approval step, no human review. The QC gate inside pipeline.render()
+    # runs before any upload, so a QC failure still means no upload.
     receipt = run_main_path(audio_override=args.audio)
     if receipt is not None:
         return 0

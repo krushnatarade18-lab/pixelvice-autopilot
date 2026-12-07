@@ -275,12 +275,14 @@ class DailyRunTests(unittest.TestCase):
         mock_fallback.assert_called_once()
         mock_upload.assert_not_called()
 
-    def test_public_publish_mode_refuses_to_run(self):
-        with patch.object(fetch, "download_candidate") as mock_download, \
+    def test_public_publish_mode_is_allowed(self):
+        # Owner-directed 2026-12-07: direct publish, QC-gated, no approval.
+        with patch.object(daily_run, "run_main_path",
+                          return_value={"video_id": "pub1", "privacy_status": "public"}) as mock_main, \
                 patch.dict(os.environ, {"PUBLISH_MODE": "public"}):
-            with self.assertRaises(SystemExit):
-                daily_run.main(["--audio", str(self.audio)])
-        mock_download.assert_not_called()
+            code = daily_run.main(["--audio", str(self.audio)])
+        self.assertEqual(code, 0)
+        mock_main.assert_called_once()
 
 
 if __name__ == "__main__":

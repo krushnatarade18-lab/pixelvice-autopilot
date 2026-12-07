@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      PUBLISH_MODE: ${{ vars.PUBLISH_MODE || 'private' }}
+      PUBLISH_MODE: 'public'  # Owner-directed 2026-12-07: direct publish, QC-gated, no approval step. Change back to 'private' to hold for review.
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
