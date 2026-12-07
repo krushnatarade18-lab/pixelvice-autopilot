@@ -66,7 +66,8 @@ This is an editorial starter list, not a claim that these are the definitive glo
   ]
 }
 ```
-- The generated review packet is saved as `output/review/moment_candidate.json` in the daily workflow artifact. Review the corresponding MP4 before adding approval.
+- The daily workflow artifact includes `output/review/moment_candidate.json` and `output/review/clip_preview.mp4`. Watch the preview and check its context before approval.
+- To record approval without editing JSON by hand, open Actions → **Pixelvice Approve Reviewed Candidate** → Run workflow. Enter the exact candidate ID and set both review confirmations to true. The workflow records your GitHub account and UTC approval time in `editor_approvals.json`; it cannot approve unless both confirmations are true.
 - If footage, timecodes, or the agreement reference changes, the ID changes and must be reviewed again.
 
 ## Add an editor-reviewed moment
