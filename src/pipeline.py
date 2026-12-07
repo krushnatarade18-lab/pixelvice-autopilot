@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from datetime import date
@@ -229,6 +230,10 @@ def render(topic, script, audio_path):
             output_path=OUT / "pixelvice_short.mp4",
             temp_root=td,
         )
+        timeline_source = Path(td) / "edit_timeline.json"
+        if not timeline_source.is_file():
+            raise RuntimeError("Render failed: editor did not produce its scene timeline.")
+        shutil.copyfile(timeline_source, OUT / "edit_timeline.json")
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
          "-show_entries", "format=duration", "-of", "json", str(OUT / "pixelvice_short.mp4")],
@@ -245,12 +250,28 @@ def render(topic, script, audio_path):
         raise RuntimeError("Preflight failed: output must be 1080x1920 vertical.")
     if not 44.0 <= actual_duration <= 61.0:
         raise RuntimeError(f"Preflight failed: expected a 45-60 second Short, got {actual_duration:.2f}s.")
+    timeline = json.loads((OUT / "edit_timeline.json").read_text(encoding="utf-8"))
+    scenes = timeline.get("scenes", [])
+    if timeline.get("scene_count") != 24 or len(scenes) != 24:
+        raise RuntimeError("Preflight failed: expected 24 timed editorial scenes.")
+    previous_end = 0.0
+    for scene in scenes:
+        start = float(scene.get("start_seconds", -1))
+        end = float(scene.get("end_seconds", -1))
+        if start < previous_end - 0.01 or end <= start:
+            raise RuntimeError("Preflight failed: edit timeline contains an invalid or overlapping scene.")
+        previous_end = end
+    if abs(previous_end - actual_duration) > 0.75:
+        raise RuntimeError("Preflight failed: edit timeline does not cover the rendered video.")
     (OUT / "preflight.json").write_text(json.dumps({
         "status": "PASS",
         "duration_seconds": round(actual_duration, 2),
         "resolution": "1080x1920",
         "video_stream": True,
         "audio_stream": True,
+        "timeline_file": "edit_timeline.json",
+        "timeline_scene_count": len(scenes),
+        "timeline_covers_full_video": True,
         "footage_status": "AUTHORIZED_CLIPS_READY" if gameplay_clips else "WAITING_FOR_AUTHORIZED_CLIPS",
         "authorized_clip_count": len(gameplay_clips),
         "permission_scope_checked": True,
@@ -264,7 +285,7 @@ def render(topic, script, audio_path):
         "editor_approved": topic.get("editor_approved") is True,
         "editor_approval_id": topic.get("editor_approval_id", ""),
         "expected_footage_beats": 20 if gameplay_clips else 0,
-        "expected_footage_coverage_percent": 83.3 if gameplay_clips else 0
+        "expected_footage_coverage_percent": round(100 * sum(1 for row in scenes if row.get("source_file")) / len(scenes), 1) if gameplay_clips else 0
     }, indent=2), encoding="utf-8")
     (OUT / "script.txt").write_text(script, encoding="utf-8")
     (OUT / "metadata.json").write_text(json.dumps({
