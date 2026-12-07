@@ -1,10 +1,10 @@
-"""Discover public gaming videos using a low-quota YouTube metadata search.
+"""Discover public videos from each configured creator using YouTube metadata only.
 
-Only public metadata is collected. This module never downloads or extracts footage.
+This module never downloads footage. Public discovery does not grant reuse rights.
 """
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from googleapiclient.discovery import build
@@ -13,35 +13,80 @@ from googleapiclient.errors import HttpError
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "creators.json"
 OUT = ROOT / "output" / "discovered_streams.json"
+MAX_CHANNELS = 10
+DEFAULT_RESULTS_PER_KIND = 5
+
+
+def enabled_channels(config):
+    """Return at most ten explicitly enabled creator watchlist entries."""
+    return [
+        row for row in config.get("channels", [])
+        if isinstance(row, dict)
+        and row.get("enabled") is True
+        and row.get("live_monitoring_enabled", True) is True
+    ][:MAX_CHANNELS]
+
+
+def handle_value(channel):
+    """Convert @handle or a channel URL to the YouTube forHandle value."""
+    handle = str(channel.get("handle", "")).strip()
+    if not handle:
+        url = str(channel.get("channel_url", "")).strip()
+        if "/@" in url:
+            handle = url.split("/@", 1)[1].split("/", 1)[0].split("?", 1)[0]
+    return handle.lstrip("@").strip()
+
+
+def creator_search_plan(channels, max_results=DEFAULT_RESULTS_PER_KIND):
+    """Build separate live and recent searches for each named creator."""
+    limit = min(10, max(1, int(max_results)))
+    plan = []
+    for channel in channels[:MAX_CHANNELS]:
+        handle = handle_value(channel)
+        channel_id = str(channel.get("channel_id", "")).strip()
+        if not handle and not channel_id:
+            continue
+        plan.append({
+            "creator_name": str(channel.get("name", "")).strip() or handle or channel_id,
+            "handle": handle,
+            "channel_id": channel_id,
+            "games": [str(game).strip() for game in channel.get("games", []) if str(game).strip()],
+            "max_results": limit,
+        })
+    return plan
+
+
+def resolve_channel_id(youtube, creator):
+    """Resolve a configured handle to its exact channel ID; never search by display name."""
+    if creator.get("channel_id"):
+        return creator["channel_id"]
+    handle = creator.get("handle")
+    if not handle:
+        return ""
+    response = youtube.channels().list(
+        part="id,snippet", forHandle=handle
+    ).execute()
+    items = response.get("items", [])
+    return items[0].get("id", "") if items else ""
 
 
 def discover():
     config = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
-    candidates, seen, discovery_error = [], set(), None
+    channels = enabled_channels(config)
+    plan = creator_search_plan(
+        channels, config.get("max_results_per_creator_per_search", DEFAULT_RESULTS_PER_KIND)
+    )
+    candidates, seen, discovery_errors = [], set(), []
     api_key = os.getenv("YOUTUBE_DATA_API_KEY")
+
     if not api_key:
-        discovery_error = "YOUTUBE_DATA_API_KEY is not configured."
+        discovery_errors.append("YOUTUBE_DATA_API_KEY is not configured.")
     else:
         youtube = build("youtube", "v3", developerKey=api_key)
-        max_results = min(25, max(1, int(config.get("max_results_per_search", 10))))
-        # A pair of broad searches replaces dozens of per-channel/per-keyword searches.
-        # This keeps the workflow much less likely to exhaust the API search quota.
-        terms = [str(x).strip() for x in config.get("search_terms", []) if str(x).strip()]
-        configured_channels = [
-            x for x in config.get("channels", [])
-            if x.get("enabled") and x.get("live_monitoring_enabled", True)
-        ]
-        creator_names = [
-            str(x.get("name", "")).strip()
-            for x in configured_channels
-            if x.get("name")
-        ]
-        # Include every enabled configured creator in scheduled discovery.
-        # YouTube's public Data API cannot change a viewer's bell settings.
-        query_parts = (terms[:2] + creator_names)
-        query = " | ".join(query_parts)[:450]
+        published_after = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        quota_exhausted = False
 
-        def add_results(response, source_label):
+        def add_results(response, creator_name, source_label):
             for item in response.get("items", []):
                 video_id = item.get("id", {}).get("videoId")
                 snippet = item.get("snippet", {})
@@ -56,33 +101,56 @@ def discover():
                     "published_at": snippet.get("publishedAt", ""),
                     "description": snippet.get("description", "")[:500],
                     "url": f"https://www.youtube.com/watch?v={video_id}",
-                    "configured_creator": source_label,
+                    "configured_creator": creator_name,
+                    "discovery_source": source_label,
                     "reuse_permission": "unknown",
                     "creator_permission_reported": False,
                     "clip_status": "DISCOVERY_ONLY_REVIEW_REQUIRED",
-                    "clip_scope_review_required": True
+                    "clip_scope_review_required": True,
                 })
 
-        try:
-            live = youtube.search().list(
-                part="snippet", q=query, type="video", eventType="live",
-                maxResults=max_results, order="date"
-            ).execute()
-            add_results(live, "public gaming live search")
-            recent = youtube.search().list(
-                part="snippet", q=query, type="video",
-                maxResults=max_results, order="viewCount"
-            ).execute()
-            add_results(recent, "public gaming video search")
-        except HttpError as exc:
-            discovery_error = f"YouTube API discovery unavailable: HTTP {getattr(exc.resp, 'status', 'unknown')}; check daily quota and API project settings."
-            print(discovery_error)
+        for creator in plan:
+            try:
+                channel_id = resolve_channel_id(youtube, creator)
+                if not channel_id:
+                    discovery_errors.append(f"Could not resolve channel for {creator['creator_name']}.")
+                    continue
+
+                common = {
+                    "part": "snippet",
+                    "channelId": channel_id,
+                    "type": "video",
+                    "maxResults": creator["max_results"],
+                }
+                live = youtube.search().list(
+                    **common, eventType="live", order="date"
+                ).execute()
+                add_results(live, creator["creator_name"], "creator_live")
+
+                recent = youtube.search().list(
+                    **common, order="viewCount", publishedAfter=published_after
+                ).execute()
+                add_results(recent, creator["creator_name"], "creator_recent_30d")
+
+            except HttpError as exc:
+                status = getattr(exc.resp, "status", "unknown")
+                discovery_errors.append(
+                    f"{creator['creator_name']}: YouTube API HTTP {status}."
+                )
+                # Quota errors will affect every remaining search; stop wasting requests.
+                if status in (403, 429):
+                    quota_exhausted = True
+                    break
+            except (KeyError, TypeError, ValueError) as exc:
+                discovery_errors.append(
+                    f"{creator['creator_name']}: invalid channel metadata ({type(exc).__name__})."
+                )
 
         if candidates:
-            ids = [item["video_id"] for item in candidates]
+            ids = [item["video_id"] for item in candidates[:50]]
             try:
                 response = youtube.videos().list(
-                    part="snippet,statistics,contentDetails", id=",".join(ids[:50])
+                    part="snippet,statistics,contentDetails", id=",".join(ids)
                 ).execute()
                 stats_by_id = {video["id"]: video for video in response.get("items", [])}
                 for candidate in candidates:
@@ -94,25 +162,43 @@ def discover():
                     candidate["comment_count"] = int(stats.get("commentCount", 0) or 0)
                     candidate["duration"] = details.get("duration", "")
             except HttpError as exc:
-                discovery_error = discovery_error or f"Video statistics unavailable: HTTP {getattr(exc.resp, 'status', 'unknown')}."
+                discovery_errors.append(
+                    f"Video statistics unavailable: HTTP {getattr(exc.resp, 'status', 'unknown')}."
+                )
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source": "YouTube Data API",
-        "discovery_error": discovery_error,
-        "note": "Public metadata only. Configured channel URLs are monitored by scheduled API polling; this does not change YouTube bell settings. No video files were downloaded. Popularity does not identify exact standout timestamps or grant reuse rights. Every creator's footage remains unapproved until written permission and exact monetized-edit scope are verified.",
+        "discovery_errors": discovery_errors,
+        "quota_exhausted": quota_exhausted if api_key else False,
+        "note": (
+            "Each enabled configured creator is queried by exact channel ID, resolved from its handle. "
+            "Live streams and recent high-view videos (last 30 days) are checked separately. "
+            "Public metadata only: no footage is downloaded. Popularity does not identify exact standout "
+            "timestamps or grant reuse rights. Every creator's footage remains unapproved until written "
+            "permission and exact monetized-edit scope are verified."
+        ),
         "monitored_channels": [
-            {"name": item.get("name", ""), "handle": item.get("handle", ""),
-             "channel_url": item.get("channel_url", "")}
-            for item in config.get("channels", [])
-            if item.get("enabled") and item.get("live_monitoring_enabled", True)
+            {
+                "name": item.get("name", ""),
+                "handle": item.get("handle", ""),
+                "channel_url": item.get("channel_url", ""),
+                "channel_id": item.get("channel_id", ""),
+                "games": item.get("games", []),
+            }
+            for item in channels
         ],
+        "channel_search_count": len(plan),
         "candidate_count": len(candidates),
-        "candidates": candidates
+        "candidates": candidates,
     }
     OUT.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"Saved {len(candidates)} public metadata candidates to {OUT}")
+    print(
+        f"Checked {len(plan)} configured creators; saved {len(candidates)} public metadata candidates."
+    )
+    if discovery_errors:
+        print("Discovery warnings:", " | ".join(discovery_errors))
 
 
 if __name__ == "__main__":
