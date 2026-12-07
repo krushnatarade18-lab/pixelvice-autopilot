@@ -229,16 +229,29 @@ def validate_edit_timeline(timeline, actual_duration):
             raise RuntimeError("Preflight failed: edit timeline scene numbering is not sequential.")
         if scene.get("motion") not in allowed_motion:
             raise RuntimeError("Preflight failed: scene is missing a supported camera-motion preset.")
-        if scene.get("visual_type") not in {"authorized_gameplay_with_hud", "original_motion_graphic"}:
+        visual_type = scene.get("visual_type")
+        if visual_type not in {"authorized_gameplay_with_hud", "original_motion_graphic"}:
             raise RuntimeError("Preflight failed: scene has an unknown visual type.")
-        if scene.get("source_file"):
+        source_file = scene.get("source_file")
+        if visual_type == "authorized_gameplay_with_hud" and not source_file:
+            raise RuntimeError("Preflight failed: gameplay visual is missing its source file.")
+        if visual_type == "original_motion_graphic" and source_file:
+            raise RuntimeError("Preflight failed: original graphic scene must not reference gameplay footage.")
+        if source_file:
             source_in = scene.get("source_in_seconds")
             source_out = scene.get("source_out_seconds")
             if source_in is None or source_out is None or float(source_in) < 0 or float(source_out) <= float(source_in):
                 raise RuntimeError("Preflight failed: gameplay scene has invalid source in/out timecodes.")
+            if Path(str(source_file)).name != str(source_file):
+                raise RuntimeError("Preflight failed: timeline source file must be a basename, not a local path.")
             if not scene.get("agreement_reference"):
                 raise RuntimeError("Preflight failed: gameplay scene is missing its agreement reference.")
         previous_end = end
+    gameplay_count = sum(1 for scene in scenes if scene.get("source_file"))
+    if timeline.get("gameplay_scene_count", gameplay_count) != gameplay_count:
+        raise RuntimeError("Preflight failed: gameplay scene count does not match the timeline.")
+    if abs(float(timeline.get("duration_seconds", previous_end)) - previous_end) > 0.75:
+        raise RuntimeError("Preflight failed: timeline duration metadata does not match its scene coverage.")
     if abs(previous_end - actual_duration) > 0.75:
         raise RuntimeError("Preflight failed: edit timeline does not cover the rendered video.")
     return scenes
