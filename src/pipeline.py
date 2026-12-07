@@ -288,7 +288,8 @@ def render(topic, script, audio_path):
         "ai_highlight_score": topic.get("ai_highlight_score"),
         "reaction_cues": topic.get("reaction_cues", []),
         "funny_moment_confirmed": False,
-        "human_context_review_required": topic.get("editor_approved") is not True,
+        "human_context_review_required": topic.get("approval_mode") != "HUMAN_REVIEW",
+        "approval_mode": topic.get("approval_mode", "PENDING_HUMAN_REVIEW"),
         "editor_approved": topic.get("editor_approved") is True,
         "editor_approval_id": topic.get("editor_approval_id", "")
     }, indent=2), encoding="utf-8")
