@@ -267,18 +267,7 @@ def render(topic, script, audio_path):
     if not 44.0 <= actual_duration <= 61.0:
         raise RuntimeError(f"Preflight failed: expected a 45-60 second Short, got {actual_duration:.2f}s.")
     timeline = json.loads((OUT / "edit_timeline.json").read_text(encoding="utf-8"))
-    scenes = timeline.get("scenes", [])
-    if timeline.get("scene_count") != 24 or len(scenes) != 24:
-        raise RuntimeError("Preflight failed: expected 24 timed editorial scenes.")
-    previous_end = 0.0
-    for scene in scenes:
-        start = float(scene.get("start_seconds", -1))
-        end = float(scene.get("end_seconds", -1))
-        if start < previous_end - 0.01 or end <= start:
-            raise RuntimeError("Preflight failed: edit timeline contains an invalid or overlapping scene.")
-        previous_end = end
-    if abs(previous_end - actual_duration) > 0.75:
-        raise RuntimeError("Preflight failed: edit timeline does not cover the rendered video.")
+    scenes = validate_edit_timeline(timeline, actual_duration)
     (OUT / "preflight.json").write_text(json.dumps({
         "status": "PASS",
         "duration_seconds": round(actual_duration, 2),
@@ -320,7 +309,7 @@ def render(topic, script, audio_path):
         "footage_status": "AUTHORIZED_CLIPS_READY" if gameplay_clips else "WAITING_FOR_AUTHORIZED_CLIPS",
         "authorized_clip_count": len(gameplay_clips),
         "permission_scope_checked": True,
-        "expected_footage_coverage_percent": 83.3 if gameplay_clips else 0,
+        "expected_footage_coverage_percent": round(100 * sum(1 for row in scenes if row.get("source_file")) / len(scenes), 1) if gameplay_clips else 0,
         "edit_style": "high-energy documentary pacing; frequent cuts; kinetic captions; zooms; original SFX",
         "ai_detector": "faster-whisper tiny.en + reaction-language/audio-energy scoring",
         "ai_highlight_score": topic.get("ai_highlight_score"),
