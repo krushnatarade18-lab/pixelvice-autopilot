@@ -351,5 +351,81 @@ class PipelineTests(unittest.TestCase):
                     })
 
 
+    def test_content_fingerprint_is_stable_and_candidate_specific(self):
+        from src.pipeline import content_fingerprint
+        first = {
+            "candidate_id": "a" * 64,
+            "title": "Funny moment",
+            "creator_name": "Creator"
+        }
+        self.assertEqual(content_fingerprint(first), content_fingerprint(dict(first)))
+        self.assertNotEqual(
+            content_fingerprint(first),
+            content_fingerprint({**first, "candidate_id": "b" * 64})
+        )
+
+    def test_duplicate_upload_lookup_finds_marker_in_recent_channel_uploads(self):
+        from src.pipeline import find_existing_upload
+
+        class Request:
+            def __init__(self, value):
+                self.value = value
+            def execute(self):
+                return self.value
+
+        class FakeYouTube:
+            def channels(self):
+                return self
+            def playlistItems(self):
+                return self
+            def videos(self):
+                return self
+            def list(self, **kwargs):
+                if kwargs.get("mine"):
+                    return Request({"items": [{
+                        "contentDetails": {"relatedPlaylists": {"uploads": "uploads123"}}
+                    }]})
+                if kwargs.get("playlistId"):
+                    return Request({"items": [{
+                        "contentDetails": {"videoId": "video123"}
+                    }]})
+                return Request({"items": [{
+                    "id": "video123",
+                    "snippet": {"description": "description [pixelvice-moment:" + "a" * 64 + "]"}
+                }]})
+
+        self.assertEqual(
+            find_existing_upload(FakeYouTube(), "a" * 64)["id"],
+            "video123"
+        )
+
+    def test_duplicate_upload_lookup_returns_none_when_marker_is_absent(self):
+        from src.pipeline import find_existing_upload
+
+        class Request:
+            def __init__(self, value):
+                self.value = value
+            def execute(self):
+                return self.value
+
+        class FakeYouTube:
+            def channels(self):
+                return self
+            def playlistItems(self):
+                return self
+            def videos(self):
+                return self
+            def list(self, **kwargs):
+                if kwargs.get("mine"):
+                    return Request({"items": [{
+                        "contentDetails": {"relatedPlaylists": {"uploads": "uploads123"}}
+                    }]})
+                if kwargs.get("playlistId"):
+                    return Request({"items": []})
+                return Request({"items": []})
+
+        self.assertIsNone(find_existing_upload(FakeYouTube(), "b" * 64))
+
+
 if __name__ == "__main__":
     unittest.main()
