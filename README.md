@@ -45,13 +45,13 @@ This is an editorial starter list, not a claim that these are the definitive glo
 - The detector uses the CPU-friendly `faster-whisper tiny.en` speech model, time-aligned transcript segments, reaction-language cues, and short-window audio energy to rank candidate moments.
 - The highest-scoring candidate is selected by `src/prepare_auto_moment.py`; its transcript excerpt, reaction cues, and score are passed into the narration and editing metadata.
 - The detector is an AI triage assistant, not a reliable visual humour-understanding model. It can miss visual jokes, sarcasm, language nuance, and context. It never labels a clip as confirmed funny. Automatic publishing approval is a separate owner opt-in policy and does not mean a human reviewed the joke/context.
-- Human context review is required by default. The separately configured owner opt-in can skip that review, but the detector still does not certify humour or context. Public channel discovery and a creator watchlist do not grant permission to reuse footage.
+- The daily authorized-feed workflow now applies the owner-enabled automatic policy by default at the user's request, but only to clips whose manifest passes every permission-scope check. The detector still does not certify humour or context. Public channel discovery and a creator watchlist do not grant permission to reuse footage.
 - The creator watchlist defaults every third-party creator's reuse permission to `unknown`; being watched or discovered never implies permission.
 
 ## Approval and publishing modes
 - By default, AI-selected clips remain pending human review. The upload guard requires approval for the exact candidate and its SHA-256 ID, tied to source bytes, selected timecodes, and agreement reference.
 - For human approval, open Actions → **Pixelvice Approve Reviewed Candidate** → Run workflow. Enter the candidate ID and scanner run ID from the review artifact. Confirm both review checkboxes only after watching the preview and checking the written permission scope. This uploads privately.
-- Optional hands-off mode: set repository variable `AUTO_APPROVE_AUTHORIZED_MOMENTS=true`. This permits the daily workflow to approve a candidate under an explicit owner policy only after its permission manifest confirms editing, commentary, monetized YouTube use, YouTube platform, licence and agreement reference. It does **not** claim that a person watched the clip or confirmed it is funny. Leave the variable unset or false to require human review.
+- Daily hands-off mode is enabled in the workflow by default at the user's request. Set repository variable `AUTO_APPROVE_AUTHORIZED_MOMENTS=false` to restore mandatory per-candidate human review. Automatic approval is still limited to feed entries whose manifest confirms editing, commentary, monetized YouTube use, YouTube platform, licence and agreement reference. It does **not** claim that a person watched the clip or confirmed it is funny.
 - The daily workflow chooses the newest retained successful scanner artifact that actually contains permission-scoped gameplay. A newer empty scan will not hide an earlier usable capture.
 - Upload defaults to **private**. The first real output must be inspected before changing `PUBLISH_MODE` to public.
 - If footage, timecodes, or the agreement reference changes, the candidate ID changes and the approval must be recreated.
@@ -73,7 +73,7 @@ A clip is eligible only when `permission_confirmed` and `permission_scope_checke
 - Manual run: Actions → Pixelvice Daily Short → Run workflow.
 - Upload uses the official YouTube Data API when OAuth secrets are configured.
 - Upload defaults to **private**. Change repository variable `PUBLISH_MODE` to `public` only after reviewing the generated video.
-- Daily hands-off approval is available only as an explicit owner opt-in: add repository variable `AUTO_APPROVE_AUTHORIZED_MOMENTS=true`. This allows the daily workflow to approve the exact AI-selected candidate only after its feed manifest passes the permission-scope checks. It skips per-candidate human context review and does not mean the clip was confirmed funny. Leave it unset/false to keep manual review. Upload remains private by default.
+- Daily hands-off approval is enabled by default in the workflow per the user's instruction. Set `AUTO_APPROVE_AUTHORIZED_MOMENTS=false` to require manual review. It only approves candidates from permission-checked authorized feeds, skips per-candidate human context review, and does not mean the clip was confirmed funny. Upload remains private by default.
 - The built-in renderer is FFmpeg/Pillow with generated narration and original sound design. No Muse API/app connector is present in this repository; Muse cannot be claimed as automatically connected until a supported Muse integration endpoint or automation interface is supplied and tested.
 
 Repository secrets:
