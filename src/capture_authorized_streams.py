@@ -126,13 +126,16 @@ def capture_sources(sources, now=None):
 def main():
     sources = load_sources()
     if not sources:
-        raise RuntimeError(
-            "No valid creator-authorized live feeds are configured. Add direct HTTPS/RTMPS feed URLs "
-            "and permission metadata to AUTHORIZED_STREAM_SOURCES_JSON; public watch-page URLs are not ingest feeds."
+        print(
+            "No authorized live feeds are configured. Writing an empty scan manifest; "
+            "the workflow will skip analysis and publishing until a creator-provided feed is added."
         )
+        capture_sources([])
+        return []
     clips = capture_sources(sources)
     if not clips:
-        raise RuntimeError("No live feed could be captured. Check feed availability and creator-provided ingest URLs.")
+        raise RuntimeError("Authorized feeds were configured but none could be captured. Check feed availability and creator-provided ingest URLs.")
+    return clips
 
 
 if __name__ == "__main__":
