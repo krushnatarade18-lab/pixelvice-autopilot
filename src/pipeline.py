@@ -372,6 +372,33 @@ def render(topic, script, audio_path):
     }, indent=2), encoding="utf-8")
 
 
+def validate_upload_verification(video_id, response):
+    """Require YouTube to return the uploaded video with matching metadata."""
+    items = response.get("items", []) if isinstance(response, dict) else []
+    if not video_id or not items:
+        raise RuntimeError("YouTube upload verification failed: video was not found after upload.")
+    item = items[0]
+    snippet = item.get("snippet", {})
+    status = item.get("status", {})
+    if item.get("id") != video_id:
+        raise RuntimeError("YouTube upload verification failed: returned video ID does not match.")
+    expected = json.loads((OUT / "metadata.json").read_text(encoding="utf-8"))
+    expected_privacy = "public" if PUBLISH_MODE == "public" else "private"
+    if snippet.get("title") != expected.get("title", "")[:100]:
+        raise RuntimeError("YouTube upload verification failed: title does not match the render metadata.")
+    if status.get("privacyStatus") != expected_privacy:
+        raise RuntimeError("YouTube upload verification failed: privacy status does not match configuration.")
+    if status.get("uploadStatus") not in {"uploaded", "processed"}:
+        raise RuntimeError("YouTube upload verification failed: YouTube has not accepted the uploaded video.")
+    return {
+        "video_id": video_id,
+        "title": snippet.get("title", ""),
+        "privacy_status": status.get("privacyStatus"),
+        "upload_status": status.get("uploadStatus"),
+        "verified": True
+    }
+
+
 def upload_video():
     required = ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"]
     missing = [k for k in required if not os.getenv(k)]
@@ -380,6 +407,8 @@ def upload_video():
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
+    from googleapiclient.errors import HttpError
+    import time
 
     creds = Credentials(
         token=None,
@@ -389,7 +418,7 @@ def upload_video():
         client_secret=os.environ["YOUTUBE_CLIENT_SECRET"],
         scopes=["https://www.googleapis.com/auth/youtube.upload"],
     )
-    youtube = build("youtube", "v3", credentials=creds)
+    youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
     meta = json.loads((OUT / "metadata.json").read_text(encoding="utf-8"))
     body = {
         "snippet": {"title": meta["title"][:100], "description": meta["description"],
@@ -397,9 +426,40 @@ def upload_video():
         "status": {"privacyStatus": "public" if PUBLISH_MODE == "public" else "private",
                    "selfDeclaredMadeForKids": False}
     }
-    media = MediaFileUpload(str(OUT / "pixelvice_short.mp4"), mimetype="video/mp4", resumable=True)
-    result = youtube.videos().insert(part="snippet,status", body=body, media_body=media).execute()
-    print("Uploaded video ID:", result.get("id"))
+    video_path = OUT / "pixelvice_short.mp4"
+    if not video_path.is_file() or video_path.stat().st_size == 0:
+        raise RuntimeError("YouTube upload blocked: rendered MP4 is missing or empty.")
+    media = MediaFileUpload(str(video_path), mimetype="video/mp4", resumable=True, chunksize=8 * 1024 * 1024)
+    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+    response = None
+    transient_codes = {500, 502, 503, 504}
+    for attempt in range(1, 6):
+        try:
+            while response is None:
+                _, response = request.next_chunk()
+            break
+        except HttpError as exc:
+            code = getattr(getattr(exc, "resp", None), "status", None)
+            if code not in transient_codes or attempt == 5:
+                raise
+            delay = min(2 ** attempt, 30)
+            print(f"Transient YouTube upload error HTTP {code}; retrying in {delay}s (attempt {attempt}/5).")
+            time.sleep(delay)
+    video_id = response.get("id") if isinstance(response, dict) else None
+    if not video_id:
+        raise RuntimeError("YouTube upload response did not include a video ID.")
+
+    # Confirm the video exists and its configured privacy state matches before marking success.
+    verification = youtube.videos().list(part="snippet,status", id=video_id).execute()
+    receipt = validate_upload_verification(video_id, verification)
+    receipt.update({
+        "verified_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+        "render_file": "pixelvice_short.mp4",
+        "render_bytes": video_path.stat().st_size
+    })
+    (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\\n", encoding="utf-8")
+    print("YouTube upload verified:", video_id, "| privacy:", receipt["privacy_status"])
+    return receipt
 
 
 def main():
