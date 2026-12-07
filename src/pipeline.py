@@ -214,6 +214,11 @@ def get_licensed_gameplay_clips():
     return clips
 
 
+def validate_edit_timeline(timeline, actual_duration):
+    scenes = validate_edit_timeline(timeline, actual_duration)
+    return scenes
+
+
 def render(topic, script, audio_path):
     OUT.mkdir(exist_ok=True)
     gameplay_clips = get_licensed_gameplay_clips()
