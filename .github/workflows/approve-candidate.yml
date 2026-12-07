@@ -7,6 +7,10 @@ on:
         description: Exact 64-character candidate ID from the review artifact
         required: true
         type: string
+      scan_run_id:
+        description: GitHub Actions run ID from output/latest_live_scan.json
+        required: true
+        type: string
       reviewed_gameplay_context:
         description: I watched the preview and checked the surrounding gameplay context
         required: true
@@ -18,25 +22,110 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: pixelvice-candidate-approval
   cancel-in-progress: false
 
 jobs:
-  approve:
+  approve-and-private-upload:
     if: ${{ inputs.reviewed_gameplay_context && inputs.reviewed_permission_scope }}
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CANDIDATE_ID: ${{ inputs.candidate_id }}
+      SCAN_RUN_ID: ${{ inputs.scan_run_id }}
+      REVIEWER: ${{ github.actor }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+      PUBLISH_MODE: private
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
         with:
           ref: main
-      - name: Validate and record exact candidate approval
-        env:
-          CANDIDATE_ID: ${{ inputs.candidate_id }}
-          REVIEWER: ${{ github.actor }}
-          APPROVED_AT: ${{ github.event.repository.updated_at }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Download the exact reviewed live-scan artifact
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request, zipfile
+          from io import BytesIO
+          from pathlib import Path
+
+          token = os.environ["GITHUB_TOKEN"]
+          repository = os.environ["GITHUB_REPOSITORY"]
+          run_id = os.environ["SCAN_RUN_ID"].strip()
+          if not run_id.isdigit():
+              raise SystemExit("SCAN_RUN_ID must be a numeric GitHub Actions run ID.")
+          base = f"https://api.github.com/repos/{repository}/actions/runs/{run_id}/artifacts"
+          request = urllib.request.Request(base, headers={
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "Pixelvice-Autopilot"
+          })
+          with urllib.request.urlopen(request, timeout=45) as response:
+              payload = json.loads(response.read())
+          matches = [
+              item for item in payload.get("artifacts", [])
+              if item.get("name", "").startswith("pixelvice-live-scan-")
+              and not item.get("expired")
+          ]
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"Expected one unexpired live-scan artifact for run {run_id}; found {len(matches)}."
+              )
+          request = urllib.request.Request(matches[0]["archive_download_url"], headers={
+              "Authorization": f"Bearer {token}",
+              "User-Agent": "Pixelvice-Autopilot"
+          })
+          with urllib.request.urlopen(request, timeout=90) as response:
+              archive = response.read()
+          root = Path.cwd().resolve()
+          with zipfile.ZipFile(BytesIO(archive)) as bundle:
+              for member in bundle.infolist():
+                  target = (root / member.filename).resolve()
+                  if not target.is_relative_to(root):
+                      raise SystemExit("Artifact contains an unsafe path.")
+              bundle.extractall(root)
+          required = [
+              Path("assets/stream_moments/manifest.json"),
+              Path("output/audio_moment_candidates.json")
+          ]
+          missing = [str(path) for path in required if not path.is_file()]
+          if missing:
+              raise SystemExit("The selected scan artifact is incomplete: " + ", ".join(missing))
+          print(f"Downloaded exact scan artifact: {matches[0]['name']}")
+          PY
+      - name: Recreate candidate from the exact scan and verify its fingerprint
+        run: |
+          python src/prepare_auto_moment.py
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          candidate = json.loads(Path("output/review/moment_candidate.json").read_text(encoding="utf-8"))[0]
+          expected = os.environ["CANDIDATE_ID"].strip().lower()
+          actual = str(candidate.get("candidate_id", "")).lower()
+          if actual != expected:
+              raise SystemExit("Candidate fingerprint mismatch. No approval or upload was performed.")
+          print("Exact candidate fingerprint verified.")
+          PY
+      - name: Record approval for this exact candidate
         run: |
           python - <<'PY'
           import json, os, re
@@ -48,8 +137,7 @@ jobs:
           path = Path("editor_approvals.json")
           payload = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"approvals": []}
           approvals = payload.setdefault("approvals", [])
-          if any(row.get("candidate_id") == candidate_id for row in approvals):
-              raise SystemExit("This candidate already has an approval record; no duplicate was added.")
+          approvals = [row for row in approvals if row.get("candidate_id") != candidate_id]
           approvals.append({
               "candidate_id": candidate_id,
               "editor_approved": True,
@@ -58,13 +146,32 @@ jobs:
               "approved_by": os.environ["REVIEWER"],
               "approved_at": datetime.now(timezone.utc).isoformat()
           })
+          payload["approvals"] = approvals
           path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
           PY
-      - name: Commit approval
+      - name: Re-prepare exact candidate with approval attached
+        run: python src/prepare_auto_moment.py
+      - name: Commit the exact candidate approval
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+users.noreply.github.com"
           git add editor_approvals.json
-          git commit -m "Approve reviewed Pixelvice candidate"
+          git commit -m "Approve reviewed Pixelvice candidate" || echo "Approval record already committed"
           git push
-    # If either review confirmation is false, the job is skipped and no approval is recorded.
+      - name: Render and upload approved Short privately
+        run: python src/pipeline.py
+      - name: Save approved render and review report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixelvice-approved-private-short
+          path: |
+            output/pixelvice_short.mp4
+            output/preflight.json
+            output/metadata.json
+            output/script.txt
+            output/review/moment_candidate.json
+            output/review/clip_preview.mp4
+          if-no-files-found: ignore
+          retention-days: 7
+    # If either review confirmation is false, the job is skipped and no approval or upload occurs.
