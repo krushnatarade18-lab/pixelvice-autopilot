@@ -115,7 +115,8 @@ class EditPipelineTests(unittest.TestCase):
             validate_edit_timeline({"scene_count": 24, "scenes": scenes}, 48.0)
     def test_timeline_rejects_incomplete_video_coverage(self):
         scenes = [
-            {"start_seconds": (i - 1) * 2, "end_seconds": i * 2}
+            {"scene": i, "start_seconds": (i - 1) * 2, "end_seconds": i * 2,
+             "motion": "punch_in_left", "visual_type": "original_motion_graphic"}
             for i in range(1, 25)
         ]
         with self.assertRaisesRegex(RuntimeError, "does not cover"):
