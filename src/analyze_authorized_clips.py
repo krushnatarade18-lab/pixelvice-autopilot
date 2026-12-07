@@ -63,7 +63,8 @@ def _rms_samples(samples):
     return math.sqrt(sum(float(x) * x for x in samples) / len(samples))
 
 
-def analyze_clip(entry, top_n=8):
+def analyze_clip(entry):
+    """Return every two-second window so transcript cues can influence ranking."""
     command = [
         "ffmpeg", "-v", "error", "-ss", str(entry["_start"]),
         "-t", str(entry["_end"] - entry["_start"]), "-i", str(entry["_path"]),
@@ -84,12 +85,33 @@ def analyze_clip(entry, top_n=8):
             "end_seconds": round(entry["_start"] + (offset + window) / SAMPLE_RATE, 2),
             "audio_energy_dbfs": round(dbfs, 2),
         })
-    rows.sort(key=lambda row: row["audio_energy_dbfs"], reverse=True)
+    return rows
+
+
+def rank_review_windows(windows, transcript, top_n=8):
+    """Score all windows with transcript + audio, then keep distinct top candidates."""
+    scored = []
+    for window in windows:
+        signals = score_window(
+            window["start_seconds"], window["end_seconds"],
+            window["audio_energy_dbfs"], transcript
+        )
+        scored.append({**window, **signals})
+    scored.sort(
+        key=lambda row: (
+            float(row.get("ai_highlight_score", 0)),
+            float(row.get("audio_energy_dbfs", -120))
+        ),
+        reverse=True
+    )
     selected = []
-    for row in rows:
-        if all(abs(row["start_seconds"] - prior["start_seconds"]) >= WINDOW_SECONDS for prior in selected):
+    for row in scored:
+        if all(
+            abs(float(row["start_seconds"]) - float(prior["start_seconds"])) >= WINDOW_SECONDS
+            for prior in selected
+        ):
             selected.append(row)
-        if len(selected) >= top_n:
+        if len(selected) >= max(1, int(top_n)):
             break
     return selected
 
@@ -112,11 +134,15 @@ def main():
             ai_status = f"TRANSCRIPTION_UNAVAILABLE: {type(exc).__name__}"
             print(f"AI transcription unavailable for {entry['_path'].name}: {exc}")
 
-        for rank, window in enumerate(windows, 1):
-            ai_result = score_window(
-                window["start_seconds"], window["end_seconds"],
-                window["audio_energy_dbfs"], transcript
-            )
+        ranked_windows = rank_review_windows(windows, transcript)
+        for rank, window in enumerate(ranked_windows, 1):
+            ai_result = {
+                key: window[key] for key in (
+                    "ai_highlight_score", "audio_energy_score",
+                    "reaction_language_score", "transcript_excerpt", "reaction_cues",
+                    "funny_moment_confirmed", "review_required"
+                )
+            }
             candidates.append({
                 "source_file": str(entry["_path"].relative_to(ROOT)),
                 "source": entry.get("source", ""),
@@ -125,7 +151,9 @@ def main():
                 "permission_status": "MANIFEST_PERMISSION_SCOPE_CONFIRMED",
                 "permission_scope_checked": True,
                 "candidate_rank_for_source": rank,
-                **window,
+                "start_seconds": window["start_seconds"],
+                "end_seconds": window["end_seconds"],
+                "audio_energy_dbfs": window["audio_energy_dbfs"],
                 "candidate_signal": "AI_SPEECH_AND_AUDIO_REVIEW_SCORE",
                 "ai_detector": "faster-whisper tiny.en + time-aligned reaction-language and audio-energy scoring",
                 "ai_transcription_status": ai_status,
@@ -137,7 +165,7 @@ def main():
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps({
         "candidate_count": len(candidates),
-        "method": "faster-whisper tiny.en speech transcription aligned to 2-second audio-energy windows, scored with reaction-language cues and loudness.",
+        "method": "All 2-second windows are transcribed with faster-whisper tiny.en, then ranked by time-aligned reaction-language cues plus audio energy; overlapping top windows are suppressed.",
         "limitations": "This is AI-assisted highlight triage, not reliable humour understanding. It may miss visual jokes, sarcasm, language nuance, and context. It never grants reuse rights or auto-approves clips; human review remains mandatory.",
         "candidates": candidates
     }, indent=2, ensure_ascii=False), encoding="utf-8")
