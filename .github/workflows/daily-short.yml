@@ -129,3 +129,38 @@ jobs:
           path: output/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Write daily publishing summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          receipt_path = Path("output/upload_receipt.json")
+          preflight_path = Path("output/preflight.json")
+          lines = ["## Pixelvice daily Short report", ""]
+          if preflight_path.exists():
+              preflight = json.loads(preflight_path.read_text(encoding="utf-8"))
+              lines += [
+                  f"- Render preflight: **{preflight.get('status', 'UNKNOWN')}**",
+                  f"- Duration: {preflight.get('duration_seconds', 'n/a')} seconds",
+                  f"- Authorized clips: {preflight.get('authorized_clip_count', 0)}",
+                  f"- Footage status: {preflight.get('footage_status', 'UNKNOWN')}",
+              ]
+          else:
+              lines.append("- Render: not produced")
+          if receipt_path.exists():
+              receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+              verified = "VERIFIED" if receipt.get("verified") else "NOT VERIFIED"
+              lines += [
+                  f"- Upload verification: **{verified}**",
+                  f"- Video ID: {receipt.get('video_id', 'n/a')}",
+                  f"- Privacy: {receipt.get('privacy_status', 'n/a')}",
+                  f"- Duplicate prevented: {receipt.get('duplicate_prevented', False)}",
+              ]
+          else:
+              lines.append("- YouTube upload: not completed (no verified receipt)")
+          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+
