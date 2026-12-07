@@ -230,6 +230,33 @@ def validate_edit_timeline(timeline, actual_duration):
     return scenes
 
 
+def validate_render_media(media_info):
+    streams = media_info.get("streams", [])
+    video = next((row for row in streams if row.get("codec_type") == "video"), None)
+    audio = next((row for row in streams if row.get("codec_type") == "audio"), None)
+    duration = float(media_info.get("format", {}).get("duration", 0))
+    if not video or not audio:
+        raise RuntimeError("Preflight failed: MP4 must contain both video and audio streams.")
+    if (video.get("width"), video.get("height")) != (1080, 1920):
+        raise RuntimeError("Preflight failed: output must be 1080x1920 vertical.")
+    try:
+        numerator, denominator = video.get("r_frame_rate", "0/1").split("/")
+        fps = float(numerator) / float(denominator)
+    except (ValueError, ZeroDivisionError, AttributeError):
+        fps = 0.0
+    if abs(fps - 25.0) > 0.25:
+        raise RuntimeError(f"Preflight failed: expected 25 FPS, got {fps:.2f}.")
+    sample_rate = int(audio.get("sample_rate", 0) or 0)
+    channels = int(audio.get("channels", 0) or 0)
+    if sample_rate < 22050 or channels < 1:
+        raise RuntimeError("Preflight failed: audio stream sample rate or channel count is invalid.")
+    if not 44.0 <= duration <= 61.0:
+        raise RuntimeError(f"Preflight failed: expected a 45-60 second Short, got {duration:.2f}s.")
+    audio_duration = float(audio.get("duration", duration) or duration)
+    if abs(audio_duration - duration) > 1.0:
+        raise RuntimeError("Preflight failed: audio does not cover the rendered video duration.")
+    return {"duration": duration, "fps": fps, "sample_rate": sample_rate, "channels": channels}
+
 def render(topic, script, audio_path):
     OUT.mkdir(exist_ok=True)
     gameplay_clips = get_licensed_gameplay_clips()
@@ -256,22 +283,17 @@ def render(topic, script, audio_path):
         check=True, capture_output=True, text=True
     )
     media_info = json.loads(probe.stdout)
-    streams = media_info.get("streams", [])
-    video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
-    audio_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
-    actual_duration = float(media_info.get("format", {}).get("duration", 0))
-    if not video_stream or not audio_stream:
-        raise RuntimeError("Preflight failed: MP4 must contain both video and audio streams.")
-    if (video_stream.get("width"), video_stream.get("height")) != (1080, 1920):
-        raise RuntimeError("Preflight failed: output must be 1080x1920 vertical.")
-    if not 44.0 <= actual_duration <= 61.0:
-        raise RuntimeError(f"Preflight failed: expected a 45-60 second Short, got {actual_duration:.2f}s.")
+    media_quality = validate_render_media(media_info)
+    actual_duration = media_quality["duration"]
     timeline = json.loads((OUT / "edit_timeline.json").read_text(encoding="utf-8"))
     scenes = validate_edit_timeline(timeline, actual_duration)
     (OUT / "preflight.json").write_text(json.dumps({
         "status": "PASS",
         "duration_seconds": round(actual_duration, 2),
         "resolution": "1080x1920",
+        "fps": media_quality["fps"],
+        "audio_sample_rate": media_quality["sample_rate"],
+        "audio_channels": media_quality["channels"],
         "video_stream": True,
         "audio_stream": True,
         "timeline_file": "edit_timeline.json",
