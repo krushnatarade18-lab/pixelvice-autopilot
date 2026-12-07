@@ -83,6 +83,14 @@ Repository secrets:
 
 Never put credentials in code or chat.
 
+
+## Phase 4 publishing reliability (in progress)
+- The YouTube upload step uses resumable 8 MiB chunks and retries transient server-side HTTP errors (500/502/503/504) with bounded backoff.
+- A render must exist and be non-empty before upload begins. After YouTube returns a video ID, the pipeline calls the YouTube API again to verify that the video exists, the title matches the generated metadata, the privacy setting matches `PUBLISH_MODE`, and YouTube reports an accepted upload state.
+- Only after that verification succeeds does the pipeline write `output/upload_receipt.json`. The receipt records the video ID, title, privacy/upload status, verification time, and rendered file size. A missing or mismatched verification response fails the workflow instead of reporting a successful upload.
+- Uploads remain private by default. A green render or a synthetic CI smoke test is not evidence that a real creator-authorized Short was uploaded.
+- Phase 4 is not complete until workflow-level publishing tests, duplicate/retry safeguards, and a real private upload using a permission-authorized source are verified. No real upload is triggered by code changes.
+
 ## Current limitations
 - YouTube public livestream discovery is implemented as a metadata-only workflow. It needs a YouTube Data API key (`YOUTUBE_DATA_API_KEY`) and the configured creator watchlist/keywords. It does not download videos or automatically decide which moment is funny/viral.
 - Twitch discovery and automatic VOD timestamp extraction are not implemented. YouTube video-level ranking and a human timestamp-review queue are implemented.
