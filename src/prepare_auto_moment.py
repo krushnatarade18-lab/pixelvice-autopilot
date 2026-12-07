@@ -122,6 +122,16 @@ def prepare():
     (review_dir / "moment_candidate.json").write_text(
         json.dumps(topic_payload, indent=2), encoding="utf-8"
     )
+    preview_path = review_dir / "clip_preview.mp4"
+    run = subprocess.run([
+        "ffmpeg", "-y", "-ss", str(start), "-i", str(source_path),
+        "-t", str(end - start), "-map", "0:v:0", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+        str(preview_path)
+    ], capture_output=True, text=True)
+    if run.returncode != 0 or not preview_path.is_file() or preview_path.stat().st_size == 0:
+        raise RuntimeError("Could not create the human-review preview clip: " + run.stderr[-1200:])
     status = "APPROVED" if editor_approved else "PENDING HUMAN REVIEW"
     print(f"Prepared {status} candidate {candidate_id} ({end-start:.1f}s) from {creator}; audio peak {candidate.get('audio_energy_dbfs')} dBFS.")
     return True
