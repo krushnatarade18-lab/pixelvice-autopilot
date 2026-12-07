@@ -302,7 +302,8 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     )
     duration = min(60.0, max(45.0, float(duration_probe.stdout.strip())))
     scene_duration = duration / len(beats)
-    source_durations = {id(clip): validate_gameplay_source(clip) for clip in gameplay_clips}
+    source_media_info = {id(clip): probe_video_source(clip["path"]) for clip in gameplay_clips}
+    source_durations = {id(clip): validate_gameplay_source(clip, source_media_info[id(clip)]) for clip in gameplay_clips}
     segment_paths = []
     timeline = []
 
@@ -334,27 +335,54 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
                 available_seek * occurrence / max(1, len(assigned_beats) - 1)
             )
             source_duration = min(scene_duration, clip["end_seconds"] - source_seek)
+            has_source_audio = any(
+                stream.get("codec_type") == "audio"
+                for stream in source_media_info[id(clip)].get("streams", [])
+            )
             cmd = [
                 "ffmpeg", "-y", "-ss", f"{source_seek:.3f}", "-t", f"{source_duration:.3f}",
                 "-i", str(clip["path"]),
-                "-loop", "1", "-framerate", str(FPS), "-i", str(visual), "-t", f"{scene_duration:.3f}",
+                "-loop", "1", "-framerate", str(FPS), "-i", str(visual),
+            ]
+            if not has_source_audio:
+                cmd += ["-f", "lavfi", "-t", f"{scene_duration:.3f}", "-i",
+                        "anullsrc=channel_layout=stereo:sample_rate=48000"]
+                audio_filter = (
+                    f"[2:a]atrim=duration={scene_duration:.3f},"
+                    "asetpts=PTS-STARTPTS[seg_audio];"
+                )
+            else:
+                audio_filter = (
+                    f"[0:a]atrim=duration={source_duration:.3f},asetpts=PTS-STARTPTS,"
+                    "aresample=48000,aformat=channel_layouts=stereo,volume=0.35,"
+                    f"apad=whole_dur={scene_duration:.3f}[seg_audio];"
+                )
+            cmd += [
+                "-t", f"{scene_duration:.3f}",
                 "-filter_complex",
                 f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps={FPS},"
                 f"tpad=stop_mode=clone:stop_duration={max(0.0, scene_duration-source_duration):.3f},"
                 f"{_zoompan_filter(index)},"
                 "eq=contrast=1.12:saturation=1.28:gamma=0.98,unsharp=5:5:0.55,setsar=1[base];"
                 "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
-                "[base][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v]",
-                "-map", "[v]", "-an", "-r", str(FPS), "-t", f"{scene_duration:.3f}",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", str(segment)
+                "[base][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
+                + audio_filter.rstrip(";"),
+                "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS), "-t", f"{scene_duration:.3f}",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
             ]
         else:
             cmd = [
                 "ffmpeg", "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(visual),
-                "-t", f"{scene_duration:.3f}", "-vf",
-                f"scale=1188:2112,{_zoompan_filter(index)},"
-                "eq=contrast=1.14:saturation=1.36:gamma=0.98,unsharp=5:5:0.6,setsar=1,format=yuv420p",
-                "-an", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", str(segment)
+                "-f", "lavfi", "-t", f"{scene_duration:.3f}", "-i",
+                "anullsrc=channel_layout=stereo:sample_rate=48000",
+                "-t", f"{scene_duration:.3f}", "-filter_complex",
+                f"[0:v]scale=1188:2112,{_zoompan_filter(index)},"
+                "eq=contrast=1.14:saturation=1.36:gamma=0.98,unsharp=5:5:0.6,setsar=1,format=yuv420p[v];"
+                f"[1:a]atrim=duration={scene_duration:.3f},asetpts=PTS-STARTPTS[seg_audio]",
+                "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
             ]
         _run(cmd)
         segment_paths.append(segment)
@@ -389,19 +417,21 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
 
     concat_list = Path(temp_root) / "concat.txt"
     concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in segment_paths), encoding="utf-8")
-    silent_video = Path(temp_root) / "silent.mp4"
-    _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(silent_video)])
+    assembled_video = Path(temp_root) / "assembled_video.mp4"
+    _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(assembled_video)])
 
     bed = Path(temp_root) / "original_sfx_bed.wav"
     _make_original_audio_bed(bed, duration)
     _run([
-        "ffmpeg", "-y", "-i", str(silent_video), "-i", str(audio_path), "-i", str(bed),
+        "ffmpeg", "-y", "-i", str(assembled_video), "-i", str(audio_path), "-i", str(bed),
         "-filter_complex",
+        "[0:a]volume=0.30,highpass=f=65[game_raw];"
         f"[1:a]highpass=f=75,acompressor=threshold=-19dB:ratio=2.8:attack=12:release=150,"
-        f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur={duration:.3f},asplit=2[voice][voicekey];"
+        f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur={duration:.3f},asplit=3[voice][voicekey_game][voicekey_fx];"
         f"[2:a]volume=0.42,afade=t=in:st=0:d=0.8,afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fxraw];"
-        "[fxraw][voicekey]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
-        "[voice][duckedfx]amix=inputs=2:duration=longest:dropout_transition=2,alimiter=limit=0.94[a]",
+        "[game_raw][voicekey_game]sidechaincompress=threshold=0.035:ratio=6:attack=20:release=300[duckedgame];"
+        "[fxraw][voicekey_fx]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
+        "[voice][duckedgame][duckedfx]amix=inputs=3:duration=longest:dropout_transition=2,alimiter=limit=0.94[a]",
         "-map", "0:v", "-map", "[a]", "-t", f"{duration:.3f}",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output_path)
     ])
