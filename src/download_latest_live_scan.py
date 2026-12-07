@@ -7,6 +7,7 @@ empty scan does not hide an earlier, still-retained authorized capture.
 import json
 import os
 import urllib.request
+from urllib.parse import urlparse
 import zipfile
 from io import BytesIO
 from pathlib import Path
@@ -21,6 +22,21 @@ def set_output(name, value):
             handle.write(f"{name}={value}\n")
 
 
+class SafeArtifactRedirect(urllib.request.HTTPRedirectHandler):
+    """Do not forward GitHub API credentials to signed external artifact hosts."""
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        redirected = super().redirect_request(
+            request, response, code, message, headers, new_url
+        )
+        if redirected is not None:
+            old_host = urlparse(request.full_url).netloc
+            new_host = urlparse(new_url).netloc
+            if old_host != new_host:
+                redirected.remove_header("Authorization")
+                redirected.remove_header("Cookie")
+        return redirected
+
+
 def api(url, token):
     request = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {token}",
@@ -28,7 +44,8 @@ def api(url, token):
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "Pixelvice-Autopilot"
     })
-    with urllib.request.urlopen(request, timeout=60) as response:
+    opener = urllib.request.build_opener(SafeArtifactRedirect())
+    with opener.open(request, timeout=60) as response:
         return response.read()
 
 
