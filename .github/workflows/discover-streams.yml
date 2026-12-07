@@ -29,7 +29,19 @@ jobs:
         run: python src/discover_streams.py
       - name: Rank candidates and build human review queue
         run: python src/rank_moments.py
+      - name: Check for authorized local media
+        id: authorized
+        run: |
+          python - <<'PY'
+          import os
+          from src.analyze_authorized_clips import authorized_entries
+          entries = authorized_entries()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write("has_clips=" + ("true" if entries else "false") + "\\n")
+          print(f"Authorized local clips available: {len(entries)}")
+          PY
       - name: Analyze audio peaks in locally supplied authorized clips
+        if: steps.authorized.outputs.has_clips == 'true'
         run: python src/analyze_authorized_clips.py
       - name: Save ranked candidates, review queue and audio moment candidates
         uses: actions/upload-artifact@v4
