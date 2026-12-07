@@ -4,6 +4,7 @@ This ranks by audio energy only. It never claims a candidate is funny and never
 marks an unverified source as authorized; the scanner's permission-checked
 manifest remains the sole footage authorization source.
 """
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -12,6 +13,28 @@ ROOT = Path(__file__).resolve().parents[1]
 CANDIDATES = ROOT / "output" / "audio_moment_candidates.json"
 MANIFEST = ROOT / "assets" / "stream_moments" / "manifest.json"
 TOPIC = ROOT / "moments.json"
+APPROVALS = ROOT / "editor_approvals.json"
+
+
+def candidate_fingerprint(source_path, source_file, start, end, agreement_reference):
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    identity = f"{source_file}|{digest}|{start:.2f}|{end:.2f}|{agreement_reference}"
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def approved_candidate_ids():
+    if not APPROVALS.exists():
+        return set()
+    payload = json.loads(APPROVALS.read_text(encoding="utf-8"))
+    return {
+        item["candidate_id"] for item in payload.get("approvals", [])
+        if item.get("editor_approved") is True
+        and item.get("reviewed_gameplay_context") is True
+        and item.get("reviewed_permission_scope") is True
+        and item.get("candidate_id")
+        and item.get("approved_by")
+        and item.get("approved_at")
+    }
 
 
 def _duration(path):
@@ -58,6 +81,11 @@ def prepare():
     selected = dict(matching)
     selected["clip_start_seconds"] = round(start, 2)
     selected["clip_end_seconds"] = round(end, 2)
+    candidate_id = candidate_fingerprint(
+        source_path, str(rel), round(start, 2), round(end, 2),
+        str(matching.get("agreement_reference", ""))
+    )
+    editor_approved = candidate_id in approved_candidate_ids()
     manifest["clips"] = [selected]
     MANIFEST.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     creator = candidate.get("creator_name") or matching.get("creator_name") or "the streamer"
@@ -83,10 +111,13 @@ def prepare():
         "auto_detected_candidate": True,
         "candidate_audio_energy_dbfs": candidate.get("audio_energy_dbfs"),
         "source_url": "",
-        "editor_approved": False,
-        "human_review_required": True
+        "candidate_id": candidate_id,
+        "editor_approved": editor_approved,
+        "editor_approval_id": candidate_id if editor_approved else "",
+        "human_review_required": not editor_approved
     }], indent=2), encoding="utf-8")
-    print(f"Prepared a {end-start:.1f}s candidate window from {creator}; audio peak {candidate.get('audio_energy_dbfs')} dBFS.")
+    status = "APPROVED" if editor_approved else "PENDING HUMAN REVIEW"
+    print(f"Prepared {status} candidate {candidate_id} ({end-start:.1f}s) from {creator}; audio peak {candidate.get('audio_energy_dbfs')} dBFS.")
     return True
 
 
