@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from src.pipeline import validate_edit_timeline, validate_render_media
-from src.shorts_edit import uses_gameplay, validate_gameplay_source
+from src.shorts_edit import motion_preset_for_scene, uses_gameplay, validate_gameplay_source
 
 
 class EditPipelineTests(unittest.TestCase):
@@ -15,6 +15,11 @@ class EditPipelineTests(unittest.TestCase):
         self.assertNotIn(3, footage_beats)
         self.assertNotIn(22, footage_beats)
         self.assertNotIn(24, footage_beats)
+
+    def test_camera_motion_cycles_through_four_distinct_presets(self):
+        presets = [motion_preset_for_scene(i) for i in range(1, 25)]
+        self.assertEqual(set(presets), {"punch_in_left", "punch_in_right", "drift_up", "drift_down"})
+        self.assertEqual(presets[:4], presets[4:8])
 
     def test_gameplay_source_requires_video_stream(self):
         with tempfile.TemporaryDirectory() as td:
