@@ -80,24 +80,20 @@ Repository secrets:
 - `YOUTUBE_CLIENT_ID`
 - `YOUTUBE_CLIENT_SECRET`
 - `YOUTUBE_REFRESH_TOKEN`
+- `AUTHORIZED_STREAM_SOURCES_JSON` (private creator-provided HTTPS/RTMPS feed endpoints plus permission-scope metadata)
 
-Never put credentials in code or chat.
+Never put credentials or private feed URLs in code or chat.
 
-
-## Phase 4 publishing reliability (in progress)
-- The YouTube upload step uses resumable 8 MiB chunks and retries transient server-side HTTP errors (500/502/503/504) with bounded backoff.
-- A render must exist and be non-empty before upload begins. After YouTube returns a video ID, the pipeline calls the YouTube API again to verify that the video exists, the title matches the generated metadata, the privacy setting matches `PUBLISH_MODE`, and YouTube reports an accepted upload state.
-- Only after that verification succeeds does the pipeline write `output/upload_receipt.json`. The receipt records the video ID, title, privacy/upload status, verification time, and rendered file size. A missing or mismatched verification response fails the workflow instead of reporting a successful upload.
-- Uploads remain private by default. A green render or a synthetic CI smoke test is not evidence that a real creator-authorized Short was uploaded.
-- Phase 4 is not complete until workflow-level publishing tests, duplicate/retry safeguards, and a real private upload using a permission-authorized source are verified. No real upload is triggered by code changes.
 
 ## Phase 4 publishing reliability (in progress)
-- YouTube uploads use resumable 8 MiB chunks and retry transient server-side HTTP errors (500/502/503/504) with bounded backoff.
+- YouTube uploads use resumable 8 MiB chunks and retry transient HTTP 429/500/502/503/504 errors with bounded backoff.
 - After YouTube returns a video ID, the pipeline verifies the video exists, the title matches generated metadata, the privacy setting matches `PUBLISH_MODE`, and YouTube reports an accepted upload state.
 - Only a verified upload produces `output/upload_receipt.json`. The receipt records the video ID, title, privacy/upload status, content fingerprint, verification time, and render size.
 - The daily workflow persists verified content fingerprints in `state/published_moments.json`. A repeated candidate fingerprint is skipped rather than uploaded again. The workflow commits this state only after the pipeline succeeds.
+- Each daily run writes a GitHub Actions summary showing render preflight, authorized footage count, upload verification, video ID, privacy state, and duplicate-prevention status.
 - Uploads remain private by default. A render or synthetic CI smoke test is not evidence that a real authorized creator clip was uploaded.
-- Phase 4 remains incomplete until the daily workflow, authorized-source feed, and a real private upload are verified end to end.
+- Real ingestion still needs creator-provided HTTPS/RTMPS direct feed endpoints in the private `AUTHORIZED_STREAM_SOURCES_JSON` repository secret. Permission is recorded in the manifest; a public channel/watch URL is not a direct feed endpoint.
+- Phase 4 remains incomplete until the authorized feeds are configured and a real private upload is verified end to end.
 
 
 ## Current limitations
