@@ -82,7 +82,7 @@ Never put credentials in code or chat.
 
 ## Frequent authorized live-feed scanning
 - `.github/workflows/authorized-live-scanner.yml` checks creator-provided live ingest feeds every 15 minutes.
-- The scanner requires the GitHub Actions secret `AUTHORIZED_STREAM_SOURCES_JSON`. It must contain a JSON array of creator-provided HTTPS/RTMPS feed URLs plus explicit written-permission scope, agreement reference, allowed uses, and YouTube platform authorization. Feed URLs stay in the secret and are not committed to the repository.
+- The scanner uses the GitHub Actions secret `AUTHORIZED_STREAM_SOURCES_JSON`. It must contain a JSON array of creator-provided HTTPS/RTMPS feed URLs plus explicit written-permission scope, agreement reference, allowed uses, and YouTube platform authorization. Feed URLs stay in the secret and are not committed to the repository. If the secret is absent, the scanner records an empty scan successfully and skips analysis rather than repeatedly failing.
 - Example secret value (replace placeholders with the creator/rightsholder's actual direct feed endpoint and agreement reference):
 ```json
 [
@@ -103,4 +103,4 @@ Never put credentials in code or chat.
 - It captures up to 90 seconds from at most five feeds per run, every 15 minutes, then scans approved capture files for high-energy 2-second windows. Captured media and candidate timestamps are stored as a one-day Actions artifact.
 - This uses direct feeds supplied by the rightsholder. A YouTube watch URL, Twitch channel URL, or public stream page is not a direct ingest feed; the creator must supply an authorized feed/recording endpoint. The workflow does not scrape platform pages or bypass download controls.
 - The AI detector ranks authorized candidate moments using speech transcription, reaction-language cues, and audio energy. The daily workflow downloads the latest scan artifact, selects the highest AI-scored window, prepares transcript-aware narration, renders a 45–60 second vertical Short with rapid cuts/zoom/captions/original SFX, and runs the media/permission preflight. It does not claim the candidate is funny.
-- If YouTube OAuth secrets are configured, the daily workflow uploads the rendered Short as **private** by default. Public publishing requires setting `PUBLISH_MODE=public`; review output and platform compliance first.
+- The daily workflow checks the latest successful scan artifact first. If no permission-checked gameplay clip exists, it skips rendering and upload rather than creating a graphics-only placeholder. If an authorized clip exists, it renders the Short and uploads as **private** by default when OAuth secrets are configured. Public publishing requires setting `PUBLISH_MODE=public`; review output and platform compliance first.
