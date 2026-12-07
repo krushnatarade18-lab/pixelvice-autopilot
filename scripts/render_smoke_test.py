@@ -17,13 +17,26 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         audio = root / "smoke_voice.wav"
+        gameplay_source = root / "synthetic_gameplay.mp4"
         output = root / "smoke_short.mp4"
         _make_original_audio_bed(audio, 45.0)
+        subprocess.run([
+            "ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+            "-t", "3", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(gameplay_source)
+        ], check=True, capture_output=True)
         narration_script = " ".join(f"smoke{i}" for i in range(120))
         duration = render_heavy_short(
             topic={"title": "Pixelvice Render Smoke Test", "angle": "A controlled test of the vertical edit pipeline.", "game": "Gaming"},
             audio_path=audio,
-            gameplay_clips=[],
+            gameplay_clips=[{
+                "path": gameplay_source,
+                "start_seconds": 0.0,
+                "end_seconds": 3.0,
+                "creator_name": "Synthetic CI Test Source",
+                "agreement_reference": "CI-SYNTHETIC-TEST-ONLY",
+                "permission_confirmed": True,
+                "permission_scope_checked": True,
+            }],
             output_path=output,
             temp_root=root / "work",
             narration_script=narration_script,
@@ -45,9 +58,13 @@ def main():
         assert abs(actual - duration) <= 0.75, "Rendered MP4 duration differs from edit duration"
         timeline = json.loads((root / "work" / "edit_timeline.json").read_text(encoding="utf-8"))
         assert timeline.get("scene_count") == 24, "Expected 24 edit scenes"
+        assert timeline.get("gameplay_scene_count") == 20, "Expected 20 synthetic gameplay scenes"
+        gameplay_scenes = [scene for scene in timeline["scenes"] if scene.get("source_file")]
+        assert all(scene.get("agreement_reference") == "CI-SYNTHETIC-TEST-ONLY" for scene in gameplay_scenes), "Gameplay scenes must retain agreement traceability"
+        assert all("/" not in scene["source_file"] and "\\" not in scene["source_file"] for scene in gameplay_scenes), "Timeline must not leak local source paths"
         rendered_caption_words = " ".join(scene["caption"] for scene in timeline["scenes"]).split()
         assert rendered_caption_words == narration_script.split(), "Scene captions must preserve narration words in order"
-        print(f"RENDER SMOKE PASS: {actual:.2f}s, 1080x1920, 25fps, audio+video, 24 scenes")
+        print(f"RENDER SMOKE PASS: {actual:.2f}s, 1080x1920, 25fps, audio+video, 24 scenes, 20 synthetic gameplay scenes")
 
 
 if __name__ == "__main__":
