@@ -205,11 +205,14 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(creator["reuse_permission"], "unknown")
             self.assertFalse(creator["permission_evidence"])
 
-    def test_live_capture_fails_closed_without_authorized_sources(self):
-        from src.capture_authorized_streams import main as capture_main
-        with patch("src.capture_authorized_streams.load_sources", return_value=[]):
-            with self.assertRaisesRegex(RuntimeError, "No valid creator-authorized"):
-                capture_main()
+    def test_live_capture_writes_empty_manifest_without_authorized_sources(self):
+        from src import capture_authorized_streams as capture
+        with tempfile.TemporaryDirectory() as td:
+            manifest = Path(td) / "manifest.json"
+            with patch.object(capture, "MANIFEST", manifest), patch.object(capture, "CAPTURE_DIR", Path(td) / "captured"), patch.object(capture, "load_sources", return_value=[]):
+                self.assertEqual(capture.main(), [])
+            payload = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual(payload["clips"], [])
 
     def test_empty_audio_scan_is_not_marked_successful(self):
         from src import analyze_authorized_clips as analyzer
