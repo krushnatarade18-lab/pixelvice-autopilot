@@ -51,5 +51,6 @@ jobs:
             output/discovered_streams.json
             output/ranked_candidates.json
             output/moments_review_queue.json
+            output/creator_leaderboard.json
           if-no-files-found: error
           retention-days: 7
