@@ -28,7 +28,7 @@ jobs:
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-      AUTO_APPROVE_AUTHORIZED_MOMENTS: ${{ vars.AUTO_APPROVE_AUTHORIZED_MOMENTS || 'false' }}
+      AUTO_APPROVE_AUTHORIZED_MOMENTS: 'false'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
