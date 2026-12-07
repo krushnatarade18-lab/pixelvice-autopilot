@@ -178,6 +178,12 @@ class PipelineTests(unittest.TestCase):
             invalid = {**valid, "agreement_reference": ""}
             self.assertEqual(load_sources(json.dumps([invalid])), [])
 
+    def test_empty_authorized_feed_secret_is_treated_as_no_sources(self):
+        import os
+        from src.capture_authorized_streams import load_sources
+        with patch.dict(os.environ, {"AUTHORIZED_STREAM_SOURCES_JSON": ""}):
+            self.assertEqual(load_sources(), [])
+
     def test_discovery_queue_keeps_public_candidates_but_never_approves_them(self):
         from src.rank_moments import build_review_queue
         queue = build_review_queue([{
