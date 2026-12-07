@@ -104,3 +104,8 @@ Never put credentials in code or chat.
 - This uses direct feeds supplied by the rightsholder. A YouTube watch URL, Twitch channel URL, or public stream page is not a direct ingest feed; the creator must supply an authorized feed/recording endpoint. The workflow does not scrape platform pages or bypass download controls.
 - The AI detector ranks authorized candidate moments using speech transcription, reaction-language cues, and audio energy. The daily workflow downloads the latest scan artifact, selects the highest AI-scored window, prepares transcript-aware narration, renders a 45–60 second vertical Short with rapid cuts/zoom/captions/original SFX, and runs the media/permission preflight. It does not claim the candidate is funny.
 - The daily workflow checks the latest successful scan artifact first. If no permission-checked gameplay clip exists, it skips rendering and upload rather than creating a graphics-only placeholder. If an authorized clip exists, it renders the Short and uploads as **private** by default when OAuth secrets are configured. Public publishing requires setting `PUBLISH_MODE=public`; review output and platform compliance first.
+
+## Render smoke test (new)
+- Run **Actions → Pixelvice Render Smoke Test → Run workflow** to test the complete editor without requiring a creator feed or YouTube credentials.
+- This workflow renders an original graphics-only demonstration, then verifies that the MP4 is non-empty, contains both video and audio streams, and is 45–65 seconds long. Upload is forcibly disabled.
+- The smoke-test artifact is a renderer validation sample, not a gameplay highlight. It does not count as the daily creator-moment upload and must not be presented as real streamer footage.
