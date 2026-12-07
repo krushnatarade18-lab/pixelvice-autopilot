@@ -1,0 +1,70 @@
+name: Pixelvice Approve Reviewed Candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_id:
+        description: Exact 64-character candidate ID from the review artifact
+        required: true
+        type: string
+      reviewed_gameplay_context:
+        description: I watched the preview and checked the surrounding gameplay context
+        required: true
+        type: boolean
+      reviewed_permission_scope:
+        description: I verified written permission covers editing, commentary and monetized YouTube use
+        required: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pixelvice-candidate-approval
+  cancel-in-progress: false
+
+jobs:
+  approve:
+    if: ${{ inputs.reviewed_gameplay_context && inputs.reviewed_permission_scope }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Validate and record exact candidate approval
+        env:
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          REVIEWER: ${{ github.actor }}
+          APPROVED_AT: ${{ github.event.repository.updated_at }}
+        run: |
+          python - <<'PY'
+          import json, os, re
+          from datetime import datetime, timezone
+          from pathlib import Path
+          candidate_id = os.environ["CANDIDATE_ID"].strip().lower()
+          if not re.fullmatch(r"[0-9a-f]{64}", candidate_id):
+              raise SystemExit("Candidate ID must be exactly 64 hexadecimal characters.")
+          path = Path("editor_approvals.json")
+          payload = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"approvals": []}
+          approvals = payload.setdefault("approvals", [])
+          if any(row.get("candidate_id") == candidate_id for row in approvals):
+              raise SystemExit("This candidate already has an approval record; no duplicate was added.")
+          approvals.append({
+              "candidate_id": candidate_id,
+              "editor_approved": True,
+              "reviewed_gameplay_context": True,
+              "reviewed_permission_scope": True,
+              "approved_by": os.environ["REVIEWER"],
+              "approved_at": datetime.now(timezone.utc).isoformat()
+          })
+          path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Commit approval
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add editor_approvals.json
+          git commit -m "Approve reviewed Pixelvice candidate"
+          git push
+    # If either review confirmation is false, the job is skipped and no approval is recorded.
