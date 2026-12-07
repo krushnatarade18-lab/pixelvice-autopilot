@@ -32,7 +32,7 @@ class EditPipelineTests(unittest.TestCase):
 
     def test_timeline_rejects_gaps_and_overlaps(self):
         gap = {"scene_count": 24, "scenes": [
-            {"start_seconds": i * 2 + (0.2 if i else 0), "end_seconds": (i + 1) * 2 + 0.2}
+            {"start_seconds": i * 2 + (0.2 if i else 0), "end_seconds": (i + 1) * 2}
             for i in range(24)
         ]}
         with self.assertRaisesRegex(RuntimeError, "invalid or overlapping"):
