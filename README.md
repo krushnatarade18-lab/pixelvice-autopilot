@@ -155,3 +155,12 @@ Never put credentials or private feed URLs in code or chat.
 ## Setup readiness audit (new)
 - Run **Actions → Pixelvice Setup Readiness Check → Run workflow** to check whether the discovery key, all three YouTube OAuth secrets, and the authorized-feed secret are present.
 - The workflow reports only CONFIGURED/MISSING and basic JSON structure counts; it never prints secret values. A configured feed still needs to be reachable and genuinely covered by written permission.
+
+
+## Full creator-video scan (new)
+- Manual workflow: **Actions → Scan Creator-Provided Full Videos → Run workflow**.
+- This accepts only creator-supplied **direct HTTPS media-file URLs**. It does not download from public YouTube/Twitch watch-page URLs, scrape platform pages, bypass DRM, or evade download restrictions.
+- Add the repository Actions secret `AUTHORIZED_VIDEO_SOURCES_JSON`. It must be a JSON array of source records with `video_url`, `creator_name`, `permission_confirmed: true`, `permission_scope_checked: true`, `agreement_reference`, `license`, `permitted_uses` containing `editing`, `commentary`, `monetized_youtube`, and `platforms` containing `YouTube`. Never put signed/private URLs in code or chat.
+- The workflow downloads the full creator-supplied video (up to 2 GB per source), scans audio/transcript cues, then exports up to five separate 60- or 90-second candidate MP4s as a downloadable Actions artifact.
+- AI ranks reaction-language and audio-energy signals; it cannot reliably understand visual humour. Watch the exported candidates and check context before using them. This workflow does not publish automatically.
+- If a creator only shared a YouTube watch-page URL and has not provided a direct download/file, ask them to provide the media file or an authorized direct download link. Do not use third-party downloaders.
