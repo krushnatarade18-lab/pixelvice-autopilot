@@ -131,6 +131,36 @@ def _make_original_audio_bed(path, duration):
         wav.writeframes(b"".join(samples))
 
 
+def probe_video_source(path):
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+         "-show_entries", "format=duration", "-of", "json", str(path)],
+        check=True, capture_output=True, text=True
+    )
+    return json.loads(result.stdout)
+
+
+def validate_gameplay_source(clip, media_info=None):
+    path = Path(clip["path"])
+    if not path.is_file():
+        raise ValueError("Approved gameplay source file is missing.")
+    start = float(clip["start_seconds"])
+    end = float(clip["end_seconds"])
+    if start < 0 or end <= start:
+        raise ValueError("Approved clip has an invalid source time range.")
+    info = media_info if media_info is not None else probe_video_source(path)
+    streams = info.get("streams", [])
+    if not any(stream.get("codec_type") == "video" for stream in streams):
+        raise ValueError("Approved gameplay source has no video stream.")
+    try:
+        duration = float(info.get("format", {}).get("duration", 0))
+    except (TypeError, ValueError):
+        duration = 0.0
+    if duration <= 0 or end > duration + 0.10:
+        raise ValueError("Approved clip timecodes exceed the source media duration.")
+    return duration
+
+
 def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root):
     # 24 editorial beats: a visual change about every 2.5 seconds.
     # With approved footage available, 20 of 24 beats use real gameplay.
@@ -234,6 +264,7 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     )
     duration = min(60.0, max(45.0, float(duration_probe.stdout.strip())))
     scene_duration = duration / len(beats)
+    source_durations = {id(clip): validate_gameplay_source(clip) for clip in gameplay_clips}
     segment_paths = []
     timeline = []
 
@@ -252,8 +283,8 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             clip_index = ((index // 2) - 1) % len(gameplay_clips)
             clip = gameplay_clips[clip_index]
             source_window = clip["end_seconds"] - clip["start_seconds"]
-            if source_window <= 0:
-                raise ValueError("Approved clip has an invalid source time range.")
+            if clip["end_seconds"] > source_durations[id(clip)] + 0.10:
+                raise ValueError("Approved clip timecodes exceed the source media duration.")
             assigned_beats = [
                 beat_no for beat_no in range(1, len(beats) + 1)
                 if uses_gameplay(beat_no, len(beats), True)
@@ -296,7 +327,9 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             "headline": headline,
             "caption": caption,
             "visual_type": "authorized_gameplay_with_hud" if use_footage else "original_motion_graphic",
-            "source_file": str(clip["path"]) if clip else None,
+            "source_file": Path(clip["path"]).name if clip else None,
+            "creator_name": clip.get("creator_name", "") if clip else None,
+            "agreement_reference": clip.get("agreement_reference", "") if clip else None,
             "source_in_seconds": round(source_seek, 3) if source_seek is not None else None,
             "source_out_seconds": round(source_seek + source_duration, 3) if source_seek is not None and source_duration is not None else None,
             "motion": "slow_punch_in_with_horizontal_and_vertical_drift",
