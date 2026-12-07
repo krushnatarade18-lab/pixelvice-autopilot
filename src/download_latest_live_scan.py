@@ -14,7 +14,7 @@ def set_output(name, value):
     output = os.getenv("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as handle:
-            handle.write(f"{name}={value}\\n")
+            handle.write(f"{name}={value}\n")
 
 
 def api(url, token):
