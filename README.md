@@ -116,6 +116,12 @@ Never put credentials in code or chat.
 - The daily workflow downloads the latest scan artifact, selects the highest AI-scored window, prepares transcript-aware narration, renders a 45–60 second vertical Short with rapid cuts/zoom/captions/original SFX, and runs the media/permission preflight. It does not claim the candidate is funny.
 - The daily workflow checks the latest successful scan artifact first. If no permission-checked gameplay clip exists, it skips rendering and upload rather than creating a graphics-only placeholder. If an authorized clip exists, it renders the Short and uploads as **private** by default when OAuth secrets are configured. Public publishing requires setting `PUBLISH_MODE=public`; review output and platform compliance first.
 
+## Phase 3 render-quality gates
+- Authorized gameplay files are probed with FFprobe before editing; sources without a video stream, missing files, invalid time ranges, or clip end timecodes beyond the real media duration are rejected.
+- The exported edit timeline records only the source filename plus creator/agreement references, not a machine-specific absolute filesystem path.
+- Final MP4 preflight verifies both audio and video streams, 1080x1920 dimensions, 25 FPS, a valid audio sample rate/channel count, a 45–60 second duration, and audio coverage across the video.
+- The measured gameplay-scene percentage is written to the render reports rather than assuming a fixed percentage.
+
 ## Editable render timeline (new)
 - Every 45–60 second render now exports `output/edit_timeline.json` alongside the MP4, script, metadata and preflight report.
 - The timeline records all 24 scenes with start/end timecodes, headline/caption text, visual type, motion treatment, and exact source in/out timecodes for permission-approved gameplay shots.
