@@ -301,6 +301,55 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue(report.exists())
             self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["candidate_count"], 0)
 
+    def test_upload_verification_requires_matching_video_id_and_privacy(self):
+        from src import pipeline
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            (out / "metadata.json").write_text(json.dumps({"title": "Test Short"}), encoding="utf-8")
+            with patch.object(pipeline, "OUT", out), patch.object(pipeline, "PUBLISH_MODE", "private"):
+                verified = pipeline.validate_upload_verification("video123", {
+                    "items": [{
+                        "id": "video123",
+                        "snippet": {"title": "Test Short"},
+                        "status": {"privacyStatus": "private", "uploadStatus": "processed"}
+                    }]
+                })
+                self.assertTrue(verified["verified"])
+                self.assertEqual(verified["video_id"], "video123")
+                with self.assertRaisesRegex(RuntimeError, "video ID"):
+                    pipeline.validate_upload_verification("video123", {
+                        "items": [{
+                            "id": "different",
+                            "snippet": {"title": "Test Short"},
+                            "status": {"privacyStatus": "private", "uploadStatus": "processed"}
+                        }]
+                    })
+                with self.assertRaisesRegex(RuntimeError, "privacy"):
+                    pipeline.validate_upload_verification("video123", {
+                        "items": [{
+                            "id": "video123",
+                            "snippet": {"title": "Test Short"},
+                            "status": {"privacyStatus": "public", "uploadStatus": "processed"}
+                        }]
+                    })
+
+    def test_upload_verification_rejects_missing_or_unprocessed_video(self):
+        from src import pipeline
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            (out / "metadata.json").write_text(json.dumps({"title": "Test Short"}), encoding="utf-8")
+            with patch.object(pipeline, "OUT", out), patch.object(pipeline, "PUBLISH_MODE", "private"):
+                with self.assertRaisesRegex(RuntimeError, "not found"):
+                    pipeline.validate_upload_verification("video123", {"items": []})
+                with self.assertRaisesRegex(RuntimeError, "not accepted"):
+                    pipeline.validate_upload_verification("video123", {
+                        "items": [{
+                            "id": "video123",
+                            "snippet": {"title": "Test Short"},
+                            "status": {"privacyStatus": "private", "uploadStatus": "failed"}
+                        }]
+                    })
+
 
 if __name__ == "__main__":
     unittest.main()
