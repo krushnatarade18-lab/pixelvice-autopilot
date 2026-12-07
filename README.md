@@ -33,6 +33,14 @@ The starter watchlist is a curated mix of high-reach and gaming-focused livestre
 
 This is an editorial starter list, not a claim that these are the definitive global top ten by one ranking. It can be refined using current watch-time, platform activity, game relevance, and language. The discovery workflow resolves each YouTube handle to a channel ID, then checks public live streams and recent uploads. A creator being on this list does not mean their footage is approved for reuse.
 
+## Automatic creator and viral-video research (updated)
+- **Actions → Discover Stream Moments → Run workflow** searches the ten configured creator channels using the YouTube Data API, checks live streams and recent high-view uploads, and ranks discovered videos using views-per-hour, engagement, comments and freshness.
+- The workflow now also exports `output/creator_leaderboard.json`: a top-ten leaderboard of the configured creators, based on the public response signals found during that scan. It includes video links and aggregate metrics.
+- This is a ranking of the configured watchlist, not a definitive worldwide top-ten list. The result depends on the channels, API quota, and videos returned by YouTube.
+- **Important technical boundary:** YouTube Data API metadata does not contain the video frames/audio needed to detect exact funny timestamps or export gameplay clips. This workflow therefore produces a ranked research queue and video links, not extracted MP4 clips. It does not download or rip public YouTube videos.
+- The editor/render pipeline can apply colour treatment, rapid cuts, captions, zooms, transitions and sound design to media that is legitimately available to the project. The discovery workflow cannot manufacture access to a creator's footage.
+- All discovered third-party videos remain research-only. No clip is approved or uploaded automatically; YouTube publishing remains private by default and requires the separate approval/publishing path.
+
 ## Livestream discovery (new)
 - `src/discover_streams.py` searches public YouTube live streams for the configured keywords and any enabled creator channels.
 - The configured starter watchlist contains ten international gaming creators. Discovery resolves each enabled `@handle` to its exact YouTube channel ID, then runs separate channel-scoped searches for current live streams and high-view videos published in the last 30 days. It no longer relies on one broad search string that can mix unrelated creators. The discovery plan is capped at ten creators and ten results per search; the default is five results for each live/recent search. Edit `creators.json` to enable or disable creators and update the watchlist.
