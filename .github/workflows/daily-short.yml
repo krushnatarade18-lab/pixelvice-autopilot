@@ -6,7 +6,7 @@ on:
     - cron: "30 13 * * *"
 
 permissions:
-  contents: read
+  contents: write
   actions: read
 
 concurrency:
@@ -102,6 +102,22 @@ jobs:
       - name: Generate and upload Short
         if: steps.scan.outputs.has_clips == 'true'
         run: python src/pipeline.py
+      - name: Persist verified upload fingerprint to prevent future duplicates
+        if: success() && steps.scan.outputs.has_clips == 'true'
+        run: |
+          if [ -f state/published_moments.json ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state/published_moments.json
+            if ! git diff --cached --quiet; then
+              git commit -m "Record verified Pixelvice upload fingerprint"
+              git push
+            else
+              echo "No new published-moment state to save."
+            fi
+          else
+            echo "No verified upload state was created."
+          fi
       - name: Explain why daily render was skipped
         if: steps.scan.outputs.has_clips != 'true'
         run: echo "No permission-checked gameplay feed is available. No placeholder Short was rendered or uploaded."
