@@ -40,14 +40,20 @@ jobs:
       - name: Run pipeline checks
         run: python -m unittest discover -s tests -v
       - name: Download latest authorized live scan
+        id: scan
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python src/download_latest_live_scan.py
-      - name: Prepare highest-energy authorized moment
+      - name: Prepare highest AI-scored authorized moment
+        if: steps.scan.outputs.has_clips == 'true'
         run: python src/prepare_auto_moment.py
       - name: Generate and upload Short
+        if: steps.scan.outputs.has_clips == 'true'
         run: python src/pipeline.py
+      - name: Explain why daily render was skipped
+        if: steps.scan.outputs.has_clips != 'true'
+        run: echo "No permission-checked gameplay feed is available. No placeholder Short was rendered or uploaded."
       - name: Save rendered video as workflow artifact
         if: always()
         uses: actions/upload-artifact@v4
