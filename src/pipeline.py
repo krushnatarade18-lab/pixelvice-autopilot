@@ -215,7 +215,18 @@ def get_licensed_gameplay_clips():
 
 
 def validate_edit_timeline(timeline, actual_duration):
-    scenes = validate_edit_timeline(timeline, actual_duration)
+    scenes = timeline.get("scenes", [])
+    if timeline.get("scene_count") != 24 or len(scenes) != 24:
+        raise RuntimeError("Preflight failed: expected 24 timed editorial scenes.")
+    previous_end = 0.0
+    for scene in scenes:
+        start = float(scene.get("start_seconds", -1))
+        end = float(scene.get("end_seconds", -1))
+        if start < previous_end - 0.01 or end <= start:
+            raise RuntimeError("Preflight failed: edit timeline contains an invalid or overlapping scene.")
+        previous_end = end
+    if abs(previous_end - actual_duration) > 0.75:
+        raise RuntimeError("Preflight failed: edit timeline does not cover the rendered video.")
     return scenes
 
 
