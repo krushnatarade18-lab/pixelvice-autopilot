@@ -89,7 +89,7 @@ def prepare():
     manifest["clips"] = [selected]
     MANIFEST.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     creator = candidate.get("creator_name") or matching.get("creator_name") or "the streamer"
-    TOPIC.write_text(json.dumps([{
+    topic_payload = [{
         "game": "Live gaming",
         "category": "high_energy_live_moment",
         "moment_type": "auto_detected_candidate",
@@ -115,7 +115,13 @@ def prepare():
         "editor_approved": editor_approved,
         "editor_approval_id": candidate_id if editor_approved else "",
         "human_review_required": not editor_approved
-    }], indent=2), encoding="utf-8")
+    }]
+    TOPIC.write_text(json.dumps(topic_payload, indent=2), encoding="utf-8")
+    review_dir = ROOT / "output" / "review"
+    review_dir.mkdir(parents=True, exist_ok=True)
+    (review_dir / "moment_candidate.json").write_text(
+        json.dumps(topic_payload, indent=2), encoding="utf-8"
+    )
     status = "APPROVED" if editor_approved else "PENDING HUMAN REVIEW"
     print(f"Prepared {status} candidate {candidate_id} ({end-start:.1f}s) from {creator}; audio peak {candidate.get('audio_energy_dbfs')} dBFS.")
     return True
