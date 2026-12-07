@@ -41,6 +41,32 @@ class CreatorDiscoveryTests(unittest.TestCase):
         self.assertEqual(plan[0]["channel_id"], "UC123")
         self.assertEqual(plan[0]["handle"], "")
 
+    def test_channel_resolution_uses_handle_not_display_name(self):
+        from src.discover_streams import resolve_channel_id
+
+        class FakeChannels:
+            def list(self, **kwargs):
+                self.kwargs = kwargs
+                return self
+
+            def execute(self):
+                return {"items": [{"id": "UC_exact_channel"}]}
+
+        class FakeYouTube:
+            def __init__(self):
+                self.channel_api = FakeChannels()
+
+            def channels(self):
+                return self.channel_api
+
+        youtube = FakeYouTube()
+        resolved = resolve_channel_id(
+            youtube, {"creator_name": "Possibly ambiguous name", "handle": "creatorhandle"}
+        )
+        self.assertEqual(resolved, "UC_exact_channel")
+        self.assertEqual(youtube.channel_api.kwargs["forHandle"], "creatorhandle")
+        self.assertEqual(youtube.channel_api.kwargs["part"], "id,snippet")
+
 
 if __name__ == "__main__":
     unittest.main()
