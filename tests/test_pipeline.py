@@ -364,67 +364,33 @@ class PipelineTests(unittest.TestCase):
             content_fingerprint({**first, "candidate_id": "b" * 64})
         )
 
-    def test_duplicate_upload_lookup_finds_marker_in_recent_channel_uploads(self):
-        from src.pipeline import find_existing_upload
+    def test_published_state_records_verified_upload_once(self):
+        from src import pipeline
+        with tempfile.TemporaryDirectory() as td:
+            state = Path(td) / "state" / "published_moments.json"
+            with patch.object(pipeline, "ROOT", Path(td)):
+                receipt = {
+                    "video_id": "video123",
+                    "title": "Test Short",
+                    "privacy_status": "private",
+                    "verified_at_utc": "2026-12-07T00:00:00Z"
+                }
+                self.assertTrue(pipeline.record_published_moment("a" * 64, receipt))
+                self.assertFalse(pipeline.record_published_moment("a" * 64, receipt))
+                payload = json.loads(state.read_text(encoding="utf-8"))
+                self.assertEqual(len(payload["published"]), 1)
+                self.assertEqual(payload["published"][0]["video_id"], "video123")
 
-        class Request:
-            def __init__(self, value):
-                self.value = value
-            def execute(self):
-                return self.value
-
-        class FakeYouTube:
-            def channels(self):
-                return self
-            def playlistItems(self):
-                return self
-            def videos(self):
-                return self
-            def list(self, **kwargs):
-                if kwargs.get("mine"):
-                    return Request({"items": [{
-                        "contentDetails": {"relatedPlaylists": {"uploads": "uploads123"}}
-                    }]})
-                if kwargs.get("playlistId"):
-                    return Request({"items": [{
-                        "contentDetails": {"videoId": "video123"}
-                    }]})
-                return Request({"items": [{
-                    "id": "video123",
-                    "snippet": {"description": "description [pixelvice-moment:" + "a" * 64 + "]"}
-                }]})
-
-        self.assertEqual(
-            find_existing_upload(FakeYouTube(), "a" * 64)["id"],
-            "video123"
-        )
-
-    def test_duplicate_upload_lookup_returns_none_when_marker_is_absent(self):
-        from src.pipeline import find_existing_upload
-
-        class Request:
-            def __init__(self, value):
-                self.value = value
-            def execute(self):
-                return self.value
-
-        class FakeYouTube:
-            def channels(self):
-                return self
-            def playlistItems(self):
-                return self
-            def videos(self):
-                return self
-            def list(self, **kwargs):
-                if kwargs.get("mine"):
-                    return Request({"items": [{
-                        "contentDetails": {"relatedPlaylists": {"uploads": "uploads123"}}
-                    }]})
-                if kwargs.get("playlistId"):
-                    return Request({"items": []})
-                return Request({"items": []})
-
-        self.assertIsNone(find_existing_upload(FakeYouTube(), "b" * 64))
+    def test_published_state_load_rejects_corrupt_state(self):
+        from src import pipeline
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state_dir = root / "state"
+            state_dir.mkdir()
+            (state_dir / "published_moments.json").write_text('{"published": "wrong"}', encoding="utf-8")
+            with patch.object(pipeline, "ROOT", root):
+                with self.assertRaisesRegex(RuntimeError, "state file is invalid"):
+                    pipeline.load_published_state()
 
 
 if __name__ == "__main__":
