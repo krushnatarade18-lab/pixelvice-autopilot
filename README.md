@@ -73,6 +73,8 @@ A clip is eligible only when `permission_confirmed` and `permission_scope_checke
 - Manual run: Actions → Pixelvice Daily Short → Run workflow.
 - Upload uses the official YouTube Data API when OAuth secrets are configured.
 - Upload defaults to **private**. Change repository variable `PUBLISH_MODE` to `public` only after reviewing the generated video.
+- Daily hands-off approval is available only as an explicit owner opt-in: add repository variable `AUTO_APPROVE_AUTHORIZED_MOMENTS=true`. This allows the daily workflow to approve the exact AI-selected candidate only after its feed manifest passes the permission-scope checks. It skips the per-candidate human context review, so use it only if you accept that trade-off and have verified the creator agreement. Leave it unset/false to keep manual review. Upload remains private by default.
+- The built-in renderer is FFmpeg/Pillow with generated narration and original sound design. No Muse API/app connector is present in this repository; Muse cannot be claimed as automatically connected until a supported Muse integration endpoint or automation interface is supplied and tested.
 
 Repository secrets:
 - `YOUTUBE_CLIENT_ID`
