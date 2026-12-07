@@ -380,9 +380,11 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     _run([
         "ffmpeg", "-y", "-i", str(silent_video), "-i", str(audio_path), "-i", str(bed),
         "-filter_complex",
-        f"[1:a]highpass=f=75,acompressor=threshold=-19dB:ratio=2.8:attack=12:release=150,volume=1.0,apad=whole_dur={duration:.3f}[voice];"
-        f"[2:a]volume=0.45,afade=t=in:st=0:d=0.8,afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fx];"
-        "[voice][fx]amix=inputs=2:duration=longest:dropout_transition=2,alimiter=limit=0.94[a]",
+        f"[1:a]highpass=f=75,acompressor=threshold=-19dB:ratio=2.8:attack=12:release=150,"
+        f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur={duration:.3f},asplit=2[voice][voicekey];"
+        f"[2:a]volume=0.42,afade=t=in:st=0:d=0.8,afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fxraw];"
+        "[fxraw][voicekey]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
+        "[voice][duckedfx]amix=inputs=2:duration=longest:dropout_transition=2,alimiter=limit=0.94[a]",
         "-map", "0:v", "-map", "[a]", "-t", f"{duration:.3f}",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output_path)
     ])
