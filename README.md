@@ -44,17 +44,17 @@ This is an editorial starter list, not a claim that these are the definitive glo
 - `src/analyze_authorized_clips.py` runs only on local media that passes the written-permission manifest checks.
 - The detector uses the CPU-friendly `faster-whisper tiny.en` speech model, time-aligned transcript segments, reaction-language cues, and short-window audio energy to rank candidate moments.
 - The highest-scoring candidate is selected by `src/prepare_auto_moment.py`; its transcript excerpt, reaction cues, and score are passed into the narration and editing metadata.
-- The detector is an AI triage assistant, not a reliable visual humour-understanding model. It can miss visual jokes, sarcasm, language nuance, and context. It never marks a clip funny or editor-approved automatically.
+- The detector is an AI triage assistant, not a reliable visual humour-understanding model. It can miss visual jokes, sarcasm, language nuance, and context. It never labels a clip as confirmed funny. Automatic publishing approval is a separate owner opt-in policy and does not mean a human reviewed the joke/context.
 - Every selected candidate remains subject to a human context check before publishing. Public channel discovery and a creator watchlist do not grant permission to reuse footage.
 - The creator watchlist defaults every third-party creator's reuse permission to `unknown`; being watched or discovered never implies permission.
 
-## Human approval gate (required before upload)
-- AI-selected clips are pending review by default. The upload guard requires editor approval and a non-empty approval ID for the exact selected candidate; creator permission alone is not editorial approval.
-- The preparation script prints a SHA-256 candidate ID tied to the exact source file bytes, selected timecodes, and permission agreement reference.
-- The daily workflow artifact includes `output/review/moment_candidate.json`, `output/review/clip_preview.mp4`, and `output/latest_live_scan.json`. Watch the preview and check its surrounding context before approval. The last file records the exact scanner run ID used to create that candidate.
-- To approve and upload the exact reviewed candidate, open Actions → **Pixelvice Approve Reviewed Candidate** → Run workflow. Enter the 64-character candidate ID from `moment_candidate.json` and the numeric `run_id` from `latest_live_scan.json`. Set both review confirmations to true only after you have watched the preview and verified the written permission covers editing, commentary, and monetized YouTube use.
-- The approval workflow downloads that exact scan artifact, recreates the candidate, verifies its fingerprint, records your GitHub account and UTC approval time, and uploads the approved Short as **private**. It does not use a newer scan or publish publicly. If the artifact has expired or the fingerprint differs, the workflow stops without uploading.
-- If footage, timecodes, or the agreement reference changes, the ID changes and must be reviewed again.
+## Approval and publishing modes
+- By default, AI-selected clips remain pending human review. The upload guard requires approval for the exact candidate and its SHA-256 ID, tied to source bytes, selected timecodes, and agreement reference.
+- For human approval, open Actions → **Pixelvice Approve Reviewed Candidate** → Run workflow. Enter the candidate ID and scanner run ID from the review artifact. Confirm both review checkboxes only after watching the preview and checking the written permission scope. This uploads privately.
+- Optional hands-off mode: set repository variable `AUTO_APPROVE_AUTHORIZED_MOMENTS=true`. This permits the daily workflow to approve a candidate under an explicit owner policy only after its permission manifest confirms editing, commentary, monetized YouTube use, YouTube platform, licence and agreement reference. It does **not** claim that a person watched the clip or confirmed it is funny. Leave the variable unset or false to require human review.
+- The daily workflow chooses the newest retained successful scanner artifact that actually contains permission-scoped gameplay. A newer empty scan will not hide an earlier usable capture.
+- Upload defaults to **private**. The first real output must be inspected before changing `PUBLISH_MODE` to public.
+- If footage, timecodes, or the agreement reference changes, the candidate ID changes and the approval must be recreated.
 
 ## Add an editor-reviewed moment
 1. Add a short vertical or landscape source clip to `assets/stream_moments/`.
