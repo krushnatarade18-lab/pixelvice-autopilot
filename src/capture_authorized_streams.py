@@ -47,7 +47,7 @@ def _slug(value):
 
 
 def load_sources(raw=None):
-    raw = raw if raw is not None else os.getenv("AUTHORIZED_STREAM_SOURCES_JSON", "[]")
+    raw = raw if raw is not None else (os.getenv("AUTHORIZED_STREAM_SOURCES_JSON", "[]") or "[]")
     try:
         rows = json.loads(raw)
     except json.JSONDecodeError as exc:
