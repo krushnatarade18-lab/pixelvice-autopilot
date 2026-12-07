@@ -219,11 +219,25 @@ def validate_edit_timeline(timeline, actual_duration):
     if timeline.get("scene_count") != 24 or len(scenes) != 24:
         raise RuntimeError("Preflight failed: expected 24 timed editorial scenes.")
     previous_end = 0.0
-    for scene in scenes:
+    allowed_motion = {"punch_in_left", "punch_in_right", "drift_up", "drift_down"}
+    for expected_scene, scene in enumerate(scenes, 1):
         start = float(scene.get("start_seconds", -1))
         end = float(scene.get("end_seconds", -1))
         if abs(start - previous_end) > 0.01 or end <= start:
             raise RuntimeError("Preflight failed: edit timeline contains an invalid or overlapping scene.")
+        if scene.get("scene") != expected_scene:
+            raise RuntimeError("Preflight failed: edit timeline scene numbering is not sequential.")
+        if scene.get("motion") not in allowed_motion:
+            raise RuntimeError("Preflight failed: scene is missing a supported camera-motion preset.")
+        if scene.get("visual_type") not in {"authorized_gameplay_with_hud", "original_motion_graphic"}:
+            raise RuntimeError("Preflight failed: scene has an unknown visual type.")
+        if scene.get("source_file"):
+            source_in = scene.get("source_in_seconds")
+            source_out = scene.get("source_out_seconds")
+            if source_in is None or source_out is None or float(source_in) < 0 or float(source_out) <= float(source_in):
+                raise RuntimeError("Preflight failed: gameplay scene has invalid source in/out timecodes.")
+            if not scene.get("agreement_reference"):
+                raise RuntimeError("Preflight failed: gameplay scene is missing its agreement reference.")
         previous_end = end
     if abs(previous_end - actual_duration) > 0.75:
         raise RuntimeError("Preflight failed: edit timeline does not cover the rendered video.")
