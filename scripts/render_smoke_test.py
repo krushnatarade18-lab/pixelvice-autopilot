@@ -19,12 +19,14 @@ def main():
         audio = root / "smoke_voice.wav"
         output = root / "smoke_short.mp4"
         _make_original_audio_bed(audio, 45.0)
+        narration_script = " ".join(f"smoke{i}" for i in range(120))
         duration = render_heavy_short(
             topic={"title": "Pixelvice Render Smoke Test", "angle": "A controlled test of the vertical edit pipeline.", "game": "Gaming"},
             audio_path=audio,
             gameplay_clips=[],
             output_path=output,
             temp_root=root / "work",
+            narration_script=narration_script,
         )
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,r_frame_rate,sample_rate,channels,duration",
@@ -43,6 +45,8 @@ def main():
         assert abs(actual - duration) <= 0.75, "Rendered MP4 duration differs from edit duration"
         timeline = json.loads((root / "work" / "edit_timeline.json").read_text(encoding="utf-8"))
         assert timeline.get("scene_count") == 24, "Expected 24 edit scenes"
+        rendered_caption_words = " ".join(scene["caption"] for scene in timeline["scenes"]).split()
+        assert rendered_caption_words == narration_script.split(), "Scene captions must preserve narration words in order"
         print(f"RENDER SMOKE PASS: {actual:.2f}s, 1080x1920, 25fps, audio+video, 24 scenes")
 
 
