@@ -51,7 +51,22 @@ This is an editorial starter list, not a claim that these are the definitive glo
 ## Human approval gate (required before upload)
 - AI-selected clips are pending review by default. The upload guard requires editor approval and a non-empty approval ID for the exact selected candidate; creator permission alone is not editorial approval.
 - The preparation script prints a SHA-256 candidate ID tied to the exact source file bytes, selected timecodes, and permission agreement reference.
-- To approve, add that exact ID to editor_approvals.json with editor_approved=true, reviewed_gameplay_context=true, reviewed_permission_scope=true, an approved_by reviewer label, and an ISO-8601 approved_at timestamp. Commit the approval file.
+- To approve, add a record for that exact ID to editor_approvals.json, then commit the file:
+```json
+{
+  "approvals": [
+    {
+      "candidate_id": "PASTE_THE_EXACT_64_CHARACTER_ID",
+      "editor_approved": true,
+      "reviewed_gameplay_context": true,
+      "reviewed_permission_scope": true,
+      "approved_by": "your reviewer label",
+      "approved_at": "2026-12-07T12:00:00Z"
+    }
+  ]
+}
+```
+- The generated review packet is saved as `output/review/moment_candidate.json` in the daily workflow artifact. Review the corresponding MP4 before adding approval.
 - If footage, timecodes, or the agreement reference changes, the ID changes and must be reviewed again.
 
 ## Add an editor-reviewed moment
