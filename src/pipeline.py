@@ -222,7 +222,7 @@ def validate_edit_timeline(timeline, actual_duration):
     for scene in scenes:
         start = float(scene.get("start_seconds", -1))
         end = float(scene.get("end_seconds", -1))
-        if start < previous_end - 0.01 or end <= start:
+        if abs(start - previous_end) > 0.01 or end <= start:
             raise RuntimeError("Preflight failed: edit timeline contains an invalid or overlapping scene.")
         previous_end = end
     if abs(previous_end - actual_duration) > 0.75:
