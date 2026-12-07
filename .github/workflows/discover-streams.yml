@@ -37,7 +37,7 @@ jobs:
           from src.analyze_authorized_clips import authorized_entries
           entries = authorized_entries()
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-              handle.write("has_clips=" + ("true" if entries else "false") + "\\n")
+              print("has_clips=" + ("true" if entries else "false"), file=handle)
           print(f"Authorized local clips available: {len(entries)}")
           PY
       - name: Analyze audio peaks in locally supplied authorized clips
