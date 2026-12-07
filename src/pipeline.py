@@ -502,7 +502,7 @@ def upload_video():
     media = MediaFileUpload(str(video_path), mimetype="video/mp4", resumable=True, chunksize=8 * 1024 * 1024)
     request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
     response = None
-    transient_codes = {500, 502, 503, 504}
+    transient_codes = {429, 500, 502, 503, 504}
     for attempt in range(1, 6):
         try:
             while response is None:
