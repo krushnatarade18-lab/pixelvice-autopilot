@@ -118,6 +118,7 @@ jobs:
         if: steps.scan.outputs.has_clips != 'true'
         env:
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: python src/daily_run.py
       - name: Persist verified upload fingerprint to prevent future duplicates
         if: success()

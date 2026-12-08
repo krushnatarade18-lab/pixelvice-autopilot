@@ -94,6 +94,41 @@ class FetchTopVideoTests(unittest.TestCase):
                          "youtube:player_client=android,ios,tv")
         self._check_plain_command(fake.calls)
 
+    def test_download_uses_cookies_secret_when_set(self):
+        fake = FakeYtDlp([0])
+        seen = {}
+
+        def capturing_call(cmd):
+            if "--cookies" in cmd:
+                path = Path(cmd[cmd.index("--cookies") + 1])
+                seen["path"] = str(path)
+                seen["content"] = path.read_text(encoding="utf-8")
+                seen["mode"] = oct(path.stat().st_mode & 0o777)
+            return fake(cmd)
+
+        with patch.dict(os.environ, {fetch.COOKIES_ENV_VAR: "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tFALSE\t1\tSID\tx\n"}):
+            with patch.object(fetch, "_run_yt_dlp", capturing_call):
+                path = fetch.download_candidate(
+                    candidate("vid1"), dest_dir=self.downloads, attempts=1, backoff_seconds=0)
+        self.assertIsNotNone(path)
+        self.assertIn("--cookies", fake.calls[0])
+        self.assertIn("SID", seen["content"])
+        self.assertEqual(seen["mode"], "0o600")
+        self.assertFalse(Path(seen["path"]).exists(),
+                         "cookies temp file must be deleted after the attempts")
+        self.assertIn("youtube:player_client=android,ios,tv",
+                      fake.calls[0][fake.calls[0].index("--extractor-args") + 1])
+
+    def test_download_plain_without_cookies_secret(self):
+        fake = FakeYtDlp([0])
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(fetch.COOKIES_ENV_VAR, None)
+            with patch.object(fetch, "_run_yt_dlp", fake):
+                path = fetch.download_candidate(
+                    candidate("vid1"), dest_dir=self.downloads, attempts=1, backoff_seconds=0)
+        self.assertIsNotNone(path)
+        self._check_plain_command(fake.calls)
+
     def test_format_string_is_720p_capped(self):
         self.assertEqual(fetch.FORMAT,
                          "bestvideo[height<=720]+bestaudio/best[height<=720]")

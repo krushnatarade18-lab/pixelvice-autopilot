@@ -19,12 +19,21 @@ after the 30-60s clip is extracted (the caller owns that deletion, in a
 ``finally`` block). Only the extracted clip and the final rendered Short
 are kept; sizes are logged at download and deletion time.
 
+Cookies: when the ``YOUTUBE_COOKIES`` env var is set (GitHub secret
+holding the owner's own exported Netscape cookies.txt from a signed-in
+YouTube session), downloads pass it to yt-dlp as ``--cookies`` via a
+0600 temp file that is deleted right after the attempts. Without the
+secret the download stays plain, exactly as before. The secret value is
+never printed or logged; only the temp file path appears in the command.
+
 This module only downloads. Moment detection, clipping, rendering, QC,
 and upload live in ``src/daily_run.py`` and ``src/pipeline.py``.
 """
 import argparse
 import json
+import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -38,6 +47,27 @@ DOWNLOAD_DIR = ROOT / "output" / "downloads"
 RANKED = RANKED_PATH
 # 720p cap: best video at or under 720p plus best audio, else best <=720p.
 FORMAT = "bestvideo[height<=720]+bestaudio/best[height<=720]"
+# Env var holding the exported Netscape cookies.txt (GitHub secret
+# YOUTUBE_COOKIES). Unset/empty means plain download, as before.
+COOKIES_ENV_VAR = "YOUTUBE_COOKIES"
+
+
+def _cookies_file():
+    """Write the YOUTUBE_COOKIES secret to a 0600 temp file.
+
+    Returns the Path, or None when the secret is unset/empty. The caller
+    deletes the file when done. The secret value is never printed or
+    logged; only the temp path is passed to yt-dlp.
+    """
+    raw = os.environ.get(COOKIES_ENV_VAR, "")
+    if not raw.strip():
+        return None
+    fd, path = tempfile.mkstemp(prefix="yt-cookies-", suffix=".txt")
+    os.close(fd)
+    cookie_path = Path(path)
+    cookie_path.chmod(0o600)
+    cookie_path.write_text(raw, encoding="utf-8")
+    return cookie_path
 MAX_CANDIDATES = 3
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF_SECONDS = 30
@@ -88,13 +118,12 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
                        backoff_seconds=RETRY_BACKOFF_SECONDS):
     """Download one candidate with retries. Returns the file Path or None.
 
-    Plain yt-dlp, no cookies, no credentials, no login, no browser flags.
-    Player clients rotate (android,ios,tv): the plain web client is
-    bot-checked by YouTube ("Sign in to confirm you're not a bot"), while
-    the mobile/TV clients still serve downloads (verified Dec 2026 — the
-    multi-client list downloaded all 3 run-#28 candidates locally, where
-    single clients were flaky). Each failed attempt waits ``backoff_seconds``
-    before the next try.
+    Plain yt-dlp plus the rotating player clients (android,ios,tv);
+    when the YOUTUBE_COOKIES secret is set, the owner's own exported
+    session cookies are also passed as ``--cookies`` (temp 0600 file,
+    deleted after the attempts, value never logged). No other credentials,
+    no login, no browser flags. Each failed attempt waits
+    ``backoff_seconds`` before the next try.
     """
     video_id = str(candidate.get("video_id", "")).strip()
     if not video_id:
@@ -103,32 +132,40 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
     dest.mkdir(parents=True, exist_ok=True)
     url = watch_url(candidate)
     template = str(dest / "%(id)s.%(ext)s")
-    for attempt in range(1, max(1, int(attempts)) + 1):
-        print(f"yt-dlp attempt {attempt}/{attempts} for {video_id} "
-              f"({candidate.get('title', '')[:80]})")
-        cmd = ["yt-dlp", "--extractor-args",
-               "youtube:player_client=android,ios,tv",
-               "-f", FORMAT, "-o", template, url]
-        try:
-            result = _run_yt_dlp(cmd)
-        except subprocess.TimeoutExpired:
-            print(f"yt-dlp timed out for {video_id} (attempt {attempt}).")
-            result = None
-        except FileNotFoundError:
-            print("yt-dlp is not installed; cannot download the top video.")
-            return None
-        downloaded = _find_downloaded(dest, video_id) if result is not None and result.returncode == 0 else None
-        if downloaded is not None:
-            print(f"Downloaded {video_id}: {downloaded.name} "
-                  f"({_human_size(downloaded.stat().st_size)}).")
-            return downloaded
-        detail = ""
-        if result is not None and result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip().splitlines()
-            detail = f": {detail[-1]}" if detail else ""
-        print(f"yt-dlp failed for {video_id} (attempt {attempt}){detail}")
-        if attempt < max(1, int(attempts)):
-            time.sleep(backoff_seconds)
+    cookies_path = _cookies_file()
+    try:
+        for attempt in range(1, max(1, int(attempts)) + 1):
+            print(f"yt-dlp attempt {attempt}/{attempts} for {video_id} "
+                  f"({candidate.get('title', '')[:80]})")
+            cmd = ["yt-dlp"]
+            if cookies_path is not None:
+                cmd += ["--cookies", str(cookies_path)]
+            cmd += ["--extractor-args",
+                    "youtube:player_client=android,ios,tv",
+                    "-f", FORMAT, "-o", template, url]
+            try:
+                result = _run_yt_dlp(cmd)
+            except subprocess.TimeoutExpired:
+                print(f"yt-dlp timed out for {video_id} (attempt {attempt}).")
+                result = None
+            except FileNotFoundError:
+                print("yt-dlp is not installed; cannot download the top video.")
+                return None
+            downloaded = _find_downloaded(dest, video_id) if result is not None and result.returncode == 0 else None
+            if downloaded is not None:
+                print(f"Downloaded {video_id}: {downloaded.name} "
+                      f"({_human_size(downloaded.stat().st_size)}).")
+                return downloaded
+            detail = ""
+            if result is not None and result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip().splitlines()
+                detail = f": {detail[-1]}" if detail else ""
+            print(f"yt-dlp failed for {video_id} (attempt {attempt}){detail}")
+            if attempt < max(1, int(attempts)):
+                time.sleep(backoff_seconds)
+    finally:
+        if cookies_path is not None:
+            cookies_path.unlink(missing_ok=True)
     print(f"Giving up on {video_id} after {attempts} attempt(s).")
     return None
 
