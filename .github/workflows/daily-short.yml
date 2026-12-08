@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      PUBLISH_MODE: 'public'  # Owner-directed 2026-12-07: direct publish, QC-gated, no approval step. Change back to 'private' to hold for review.
+      PUBLISH_MODE: 'private'  # Safe default: every upload remains private until the owner reviews it.
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
@@ -111,12 +111,12 @@ jobs:
       - name: Generate and upload Short
         if: steps.scan.outputs.has_clips == 'true'
         run: python src/pipeline.py
-      - name: Run daily top-video path when no authorized feed is available
-        id: dailyrun
+      - name: Hold publishing when no authorized live feed is available
         if: steps.scan.outputs.has_clips != 'true'
-        env:
-          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
-        run: python src/daily_run.py
+        run: |
+          echo "No creator-authorized live feed was captured."
+          echo "Public YouTube discovery results are research metadata only; this workflow will not download or reuse those videos."
+          echo "Add a creator-provided feed and verified permission scope to AUTHORIZED_STREAM_SOURCES_JSON before publishing."
       - name: Persist verified upload fingerprint to prevent future duplicates
         if: success()
         run: |
@@ -136,7 +136,7 @@ jobs:
           fi
       - name: Explain why daily render was skipped
         if: steps.scan.outputs.has_clips != 'true'
-        run: echo "No permission-checked gameplay feed was available; the daily top-video path ran instead (see its logs). No placeholder Short was rendered or uploaded from the authorized feed."
+        run: echo "No permission-checked gameplay feed was available. Public creator discovery is research-only; no third-party footage was downloaded, rendered, or uploaded."
       - name: Save rendered video as workflow artifact
         if: always()
         uses: actions/upload-artifact@v4
