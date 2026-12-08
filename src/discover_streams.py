@@ -1,10 +1,20 @@
 """Discover public videos from each configured creator using YouTube metadata only.
 
 This module never downloads footage. Public discovery does not grant reuse rights.
+
+Quota note: YouTube Data API search().list costs 100 quota units per call,
+so the old design (2 searches x 10 creators) burned ~2,000 units per run
+and hit HTTP 429 / quota exhaustion after a few runs in one day, which left
+zero candidates and no evening upload. This module now reads each creator's
+recent uploads playlist instead (playlistItems().list costs 1 unit), so a
+full discovery run costs roughly 30 units total: 1 channel resolve + 1
+playlist resolve + 1 playlist read per creator, plus 1 stats call.
+A 429 is retried with backoff and never aborts the whole run anymore.
 """
 import json
 import os
-from datetime import datetime, timedelta, timezone
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from googleapiclient.discovery import build
@@ -70,6 +80,50 @@ def resolve_channel_id(youtube, creator):
     return items[0].get("id", "") if items else ""
 
 
+def resolve_uploads_playlist(youtube, channel_id):
+    """Uploads playlist ID for a channel (1 quota unit). Empty string if unknown."""
+    if not channel_id:
+        return ""
+    response = youtube.channels().list(
+        part="contentDetails", id=channel_id
+    ).execute()
+    items = response.get("items", [])
+    if not items:
+        return ""
+    return items[0].get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads", "")
+
+
+def _video_id_from_item(item):
+    """Video ID from a search result (id.videoId) or a playlist item (contentDetails.videoId)."""
+    video_id = (item.get("id") or {}).get("videoId")
+    if video_id:
+        return video_id
+    return (item.get("contentDetails") or {}).get("videoId", "")
+
+
+def _call_with_retry(execute, attempts=3, backoff_seconds=(15, 45)):
+    """Run an API call, retrying HTTP 429 (rate limit) with backoff.
+
+    Only 429 is retried. A 403 (quota exhausted) or any other error is
+    raised at once so the caller can decide: 403 stops the run, anything
+    else is recorded for that creator and the run moves on.
+    """
+    last_error = None
+    for attempt in range(1, max(1, int(attempts)) + 1):
+        try:
+            return execute()
+        except HttpError as exc:
+            last_error = exc
+            status = getattr(exc.resp, "status", "unknown")
+            if status != 429 or attempt >= max(1, int(attempts)):
+                raise
+            wait = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)] if backoff_seconds else 0
+            print(f"YouTube API HTTP 429; retrying in {wait}s (attempt {attempt}/{attempts}).")
+            if wait:
+                time.sleep(wait)
+    raise last_error
+
+
 def discover():
     config = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
     channels = enabled_channels(config)
@@ -83,12 +137,11 @@ def discover():
         discovery_errors.append("YOUTUBE_DATA_API_KEY is not configured.")
     else:
         youtube = build("youtube", "v3", developerKey=api_key)
-        published_after = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         quota_exhausted = False
 
         def add_results(response, creator_name, source_label):
             for item in response.get("items", []):
-                video_id = item.get("id", {}).get("videoId")
+                video_id = _video_id_from_item(item)
                 snippet = item.get("snippet", {})
                 if not video_id or video_id in seen:
                     continue
@@ -115,30 +168,32 @@ def discover():
                 if not channel_id:
                     discovery_errors.append(f"Could not resolve channel for {creator['creator_name']}.")
                     continue
+                uploads_id = resolve_uploads_playlist(youtube, channel_id)
+                if not uploads_id:
+                    discovery_errors.append(f"Could not find uploads playlist for {creator['creator_name']}.")
+                    continue
 
-                common = {
-                    "part": "snippet",
-                    "channelId": channel_id,
-                    "type": "video",
-                    "maxResults": creator["max_results"],
-                }
-                live = youtube.search().list(
-                    **common, eventType="live", order="date"
-                ).execute()
-                add_results(live, creator["creator_name"], "creator_live")
-
-                recent = youtube.search().list(
-                    **common, order="viewCount", publishedAfter=published_after
-                ).execute()
-                add_results(recent, creator["creator_name"], "creator_recent_30d")
+                # Recent uploads via the uploads playlist: 1 quota unit,
+                # versus 100 per search().list call. Live streams also land
+                # in the uploads playlist once they start.
+                recent = _call_with_retry(
+                    lambda: youtube.playlistItems().list(
+                        part="snippet,contentDetails",
+                        playlistId=uploads_id,
+                        maxResults=creator["max_results"],
+                    ).execute()
+                )
+                add_results(recent, creator["creator_name"], "creator_recent_uploads")
 
             except HttpError as exc:
                 status = getattr(exc.resp, "status", "unknown")
                 discovery_errors.append(
                     f"{creator['creator_name']}: YouTube API HTTP {status}."
                 )
-                # Quota errors will affect every remaining search; stop wasting requests.
-                if status in (403, 429):
+                # 429 after retries: skip this creator and keep going so one
+                # rate-limited creator never wipes out the whole run.
+                # 403 means the daily quota is exhausted; further calls fail too.
+                if status == 403:
                     quota_exhausted = True
                     break
             except (KeyError, TypeError, ValueError) as exc:
@@ -174,7 +229,8 @@ def discover():
         "quota_exhausted": quota_exhausted if api_key else False,
         "note": (
             "Each enabled configured creator is queried by exact channel ID, resolved from its handle. "
-            "Live streams and recent high-view videos (last 30 days) are checked separately. "
+            "Recent uploads are read from the channel's uploads playlist (1 quota unit per call) instead "
+            "of search (100 units), so a full run costs roughly 30 units. "
             "Public metadata only: no footage is downloaded. Popularity does not identify exact standout "
             "timestamps or grant reuse rights. Every creator's footage remains unapproved until written "
             "permission and exact monetized-edit scope are verified."

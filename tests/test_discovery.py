@@ -1,10 +1,25 @@
 import unittest
 
+from googleapiclient.errors import HttpError
+
 from src.discover_streams import (
+    _call_with_retry,
+    _video_id_from_item,
     creator_search_plan,
     enabled_channels,
     handle_value,
+    resolve_uploads_playlist,
 )
+
+
+class FakeResp:
+    def __init__(self, status):
+        self.status = status
+        self.reason = f"HTTP {status}"
+
+
+def _http_error(status):
+    return HttpError(resp=FakeResp(status), content=b"error")
 
 
 class CreatorDiscoveryTests(unittest.TestCase):
@@ -66,6 +81,74 @@ class CreatorDiscoveryTests(unittest.TestCase):
         self.assertEqual(resolved, "UC_exact_channel")
         self.assertEqual(youtube.channel_api.kwargs["forHandle"], "creatorhandle")
         self.assertEqual(youtube.channel_api.kwargs["part"], "id,snippet")
+
+    def test_video_id_read_from_search_and_playlist_shapes(self):
+        self.assertEqual(
+            _video_id_from_item({"id": {"videoId": "search123"}}), "search123")
+        self.assertEqual(
+            _video_id_from_item({"contentDetails": {"videoId": "playlist456"}}),
+            "playlist456")
+        self.assertEqual(_video_id_from_item({"id": {}}), "")
+
+    def test_uploads_playlist_resolved_from_channel_content_details(self):
+        class FakeChannels:
+            def list(self, **kwargs):
+                self.kwargs = kwargs
+                return self
+
+            def execute(self):
+                return {"items": [{"contentDetails": {"relatedPlaylists": {
+                    "uploads": "UU_uploads_playlist"}}}]}
+
+        class FakeYouTube:
+            def __init__(self):
+                self.channel_api = FakeChannels()
+
+            def channels(self):
+                return self.channel_api
+
+        youtube = FakeYouTube()
+        self.assertEqual(
+            resolve_uploads_playlist(youtube, "UC_exact_channel"),
+            "UU_uploads_playlist")
+        self.assertEqual(youtube.channel_api.kwargs["part"], "contentDetails")
+        self.assertEqual(youtube.channel_api.kwargs["id"], "UC_exact_channel")
+        self.assertEqual(resolve_uploads_playlist(youtube, ""), "")
+
+    def test_retry_retries_429_then_succeeds(self):
+        calls = {"n": 0}
+
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise _http_error(429)
+            return {"items": []}
+
+        result = _call_with_retry(flaky, attempts=3, backoff_seconds=(0, 0))
+        self.assertEqual(result, {"items": []})
+        self.assertEqual(calls["n"], 3)
+
+    def test_retry_does_not_retry_403_quota_error(self):
+        calls = {"n": 0}
+
+        def quota():
+            calls["n"] += 1
+            raise _http_error(403)
+
+        with self.assertRaises(HttpError):
+            _call_with_retry(quota, attempts=3, backoff_seconds=(0, 0))
+        self.assertEqual(calls["n"], 1)
+
+    def test_retry_gives_up_after_attempts_on_429(self):
+        calls = {"n": 0}
+
+        def always_429():
+            calls["n"] += 1
+            raise _http_error(429)
+
+        with self.assertRaises(HttpError):
+            _call_with_retry(always_429, attempts=2, backoff_seconds=(0, 0))
+        self.assertEqual(calls["n"], 2)
 
 
 if __name__ == "__main__":
