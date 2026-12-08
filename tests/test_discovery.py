@@ -90,6 +90,17 @@ class CreatorDiscoveryTests(unittest.TestCase):
             "playlist456")
         self.assertEqual(_video_id_from_item({"id": {}}), "")
 
+    def test_video_id_read_when_playlist_id_is_a_plain_string(self):
+        # Real playlistItems responses carry id as a string, not a dict:
+        # calling .get on it crashed Discover #19 with AttributeError.
+        self.assertEqual(
+            _video_id_from_item({
+                "id": "UExQYWxNME5yNkR5...",
+                "contentDetails": {"videoId": "vid789"},
+            }),
+            "vid789")
+        self.assertEqual(_video_id_from_item({"id": "some-playlist-item-id"}), "")
+
     def test_uploads_playlist_resolved_from_channel_content_details(self):
         class FakeChannels:
             def list(self, **kwargs):

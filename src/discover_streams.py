@@ -94,10 +94,17 @@ def resolve_uploads_playlist(youtube, channel_id):
 
 
 def _video_id_from_item(item):
-    """Video ID from a search result (id.videoId) or a playlist item (contentDetails.videoId)."""
-    video_id = (item.get("id") or {}).get("videoId")
-    if video_id:
-        return video_id
+    """Video ID from a search result (id.videoId) or a playlist item (contentDetails.videoId).
+
+    Shapes differ: search results carry ``id`` as a dict with ``videoId``,
+    while playlistItems carry ``id`` as a plain string (the playlist item
+    ID) and the video ID only under ``contentDetails.videoId``.
+    """
+    raw_id = item.get("id")
+    if isinstance(raw_id, dict):
+        video_id = raw_id.get("videoId")
+        if video_id:
+            return video_id
     return (item.get("contentDetails") or {}).get("videoId", "")
 
 
