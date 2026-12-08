@@ -89,7 +89,12 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
     """Download one candidate with retries. Returns the file Path or None.
 
     Plain yt-dlp, no cookies, no credentials, no login, no browser flags.
-    Each failed attempt waits ``backoff_seconds`` before the next try.
+    Player clients rotate (android,ios,tv): the plain web client is
+    bot-checked by YouTube ("Sign in to confirm you're not a bot"), while
+    the mobile/TV clients still serve downloads (verified Dec 2026 — the
+    multi-client list downloaded all 3 run-#28 candidates locally, where
+    single clients were flaky). Each failed attempt waits ``backoff_seconds``
+    before the next try.
     """
     video_id = str(candidate.get("video_id", "")).strip()
     if not video_id:
@@ -101,7 +106,9 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
     for attempt in range(1, max(1, int(attempts)) + 1):
         print(f"yt-dlp attempt {attempt}/{attempts} for {video_id} "
               f"({candidate.get('title', '')[:80]})")
-        cmd = ["yt-dlp", "-f", FORMAT, "-o", template, url]
+        cmd = ["yt-dlp", "--extractor-args",
+               "youtube:player_client=android,ios,tv",
+               "-f", FORMAT, "-o", template, url]
         try:
             result = _run_yt_dlp(cmd)
         except subprocess.TimeoutExpired:

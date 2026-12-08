@@ -81,6 +81,19 @@ class FetchTopVideoTests(unittest.TestCase):
                 self.assertFalse(arg.startswith("--cookies"),
                                  f"cookie flag leaked into yt-dlp call: {cmd}")
 
+    def test_download_uses_rotating_player_clients(self):
+        fake = FakeYtDlp([0])
+        with patch.object(fetch, "_run_yt_dlp", fake):
+            path = fetch.download_candidate(
+                candidate("vid1"), dest_dir=self.downloads, attempts=1, backoff_seconds=0)
+        self.assertIsNotNone(path)
+        self.assertEqual(len(fake.calls), 1)
+        cmd = fake.calls[0]
+        self.assertIn("--extractor-args", cmd)
+        self.assertEqual(cmd[cmd.index("--extractor-args") + 1],
+                         "youtube:player_client=android,ios,tv")
+        self._check_plain_command(fake.calls)
+
     def test_format_string_is_720p_capped(self):
         self.assertEqual(fetch.FORMAT,
                          "bestvideo[height<=720]+bestaudio/best[height<=720]")
