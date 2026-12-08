@@ -11,8 +11,10 @@ on:
       - "requirements.txt"
       - ".github/workflows/daily-short.yml"
       - ".github/workflows/approve-candidate.yml"
-  schedule:
-    - cron: "30 13 * * *"
+  # No cron schedule: GitHub's schedule queue starts runs late (up to an
+  # hour). The run is triggered at 10:00 IST sharp by an outside dispatch
+  # (see the owner's 10:00 IST trigger job). workflow_dispatch below is
+  # what that trigger calls.
 
 permissions:
   contents: write
@@ -27,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      PUBLISH_MODE: 'public'  # Owner-directed 2026-12-07: direct publish, QC-gated, no approval step. Change back to 'private' to hold for review.
+      PUBLISH_MODE: 'scheduled'  # Owner-directed 2026-12-08: upload in the 10:00 IST run, YouTube publishes it at 22:00 IST. QC-gated, no approval step.
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}

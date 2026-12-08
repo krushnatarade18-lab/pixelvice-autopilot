@@ -8,7 +8,7 @@ Fallback order
    yt-dlp (see ``src/fetch_top_video.py``), detect its best moment with
    the existing analyze/rank modules, extract a 30-60s clip, render the
    cinematic Short with ``pipeline.render()`` (which runs the QC gate),
-   and upload it privately with ``pipeline.upload_video()`` (which
+   and upload it with ``pipeline.upload_video()`` (scheduled for 22:00 IST; which
    duplicate-checks via ``state/published_moments.json`` and the daily
    history). The full download is deleted in a ``finally`` block right
    after the clip is extracted; only the clip and the final Short are kept.
@@ -22,13 +22,15 @@ Fallback order
 
 Safety
 ------
-Direct publish: the owner directed on 2026-12-07 that the daily Short
-goes straight to Public with no approval step and no human review — he
-has no time to review. ``PUBLISH_MODE`` ``public`` is therefore allowed
-here. The only gate left is QC: ``pipeline.render()`` runs the
-``check_final_mp4`` gate before any upload, so a QC failure means no
-upload at all (and ``no media today`` is reported). This entry point
-never sets ``PUBLISH_MODE`` itself; the workflow sets it.
+Scheduled publish: the owner directed on 2026-12-08 that the daily Short
+is uploaded by the 10:00 IST run and goes live at 22:00 IST the same day,
+with no approval step and no human review — he has no time to review.
+``PUBLISH_MODE`` ``scheduled`` is therefore used here (private until
+22:00 IST, when YouTube publishes it automatically). The only gate left
+is QC: ``pipeline.render()`` runs the ``check_final_mp4`` gate before any
+upload, so a QC failure means no upload at all (and ``no media today`` is
+reported). This entry point never sets ``PUBLISH_MODE`` itself; the
+workflow sets it.
 
 Approval honesty: the main path has no human approval step — it runs
 entirely on the user's explicit direction to fetch the creators' videos
@@ -192,7 +194,7 @@ def build_topic(candidate, moment, fingerprint, game):
         "editor_approved": False,
         "editor_approval_id": "",
         "approval_mode": "AUTOMATED_TOP_VIDEO",
-        "human_review_required": False,  # Owner directed 2026-12-07: direct publish, no review.
+        "human_review_required": False,  # Owner directed 2026-12-08: scheduled 22:00 IST publish, no review.
     }
 
 
@@ -277,9 +279,10 @@ def main(argv=None):
                         help="Use this narration audio file instead of generating TTS (for testing).")
     args = parser.parse_args(argv)
 
-    # Direct publish is the owner's explicit direction (2026-12-07): no
-    # approval step, no human review. The QC gate inside pipeline.render()
-    # runs before any upload, so a QC failure still means no upload.
+    # Scheduled 22:00 IST publish is the owner's explicit direction
+    # (2026-12-08): no approval step, no human review. The QC gate inside
+    # pipeline.render() runs before any upload, so a QC failure still means
+    # no upload.
     receipt = run_main_path(audio_override=args.audio)
     if receipt is not None:
         return 0

@@ -5,7 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from textwrap import wrap
 
@@ -27,6 +27,48 @@ OUT = ROOT / "output"
 W, H = 1080, 1920
 VOICE = os.getenv("TTS_VOICE", "en-US-GuyNeural")
 PUBLISH_MODE = os.getenv("PUBLISH_MODE", "private").lower()
+
+# Owner-directed 2026-12-08: the daily Short goes live at 22:00 IST every day.
+# The run starts at 10:00 IST (triggered from outside GitHub, because GitHub's
+# own schedule queue starts late), uploads in the morning, and YouTube
+# publishes it at 22:00 IST. IST has no daylight saving, so a fixed +05:30
+# offset is exact.
+PUBLISH_HOUR_IST = 22
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def scheduled_publish_at(now=None):
+    """Next 22:00 IST as an RFC 3339 UTC timestamp for YouTube ``publishAt``.
+
+    When the run happens after 22:00 IST, tomorrow's 22:00 IST is returned.
+    """
+    now_utc = now or datetime.now(timezone.utc)
+    now_ist = now_utc.astimezone(IST)
+    target_ist = now_ist.replace(hour=PUBLISH_HOUR_IST, minute=0, second=0, microsecond=0)
+    if target_ist <= now_ist:
+        target_ist = target_ist + timedelta(days=1)
+    return target_ist.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def upload_status():
+    """YouTube ``status`` block for the configured publish mode.
+
+    Returns ``(status_dict, publish_at_or_None)``. ``scheduled`` means the
+    video stays private until 22:00 IST, when YouTube publishes it.
+    """
+    if PUBLISH_MODE == "scheduled":
+        publish_at = scheduled_publish_at()
+        return (
+            {"privacyStatus": "private", "publishAt": publish_at,
+             "selfDeclaredMadeForKids": False},
+            publish_at,
+        )
+    return (
+        {"privacyStatus": "public" if PUBLISH_MODE == "public" else "private",
+         "selfDeclaredMadeForKids": False},
+        None,
+    )
+
 FPS = 25
 SCENE_SECONDS = 3.5
 
@@ -399,12 +441,16 @@ def validate_upload_verification(video_id, response):
         raise RuntimeError("YouTube upload verification failed: title does not match the render metadata.")
     if status.get("privacyStatus") != expected_privacy:
         raise RuntimeError("YouTube upload verification failed: privacy status does not match configuration.")
+    expected_publish_at = expected.get("publish_at")
+    if expected_publish_at and status.get("publishAt") != expected_publish_at:
+        raise RuntimeError("YouTube upload verification failed: scheduled publish time does not match configuration.")
     if status.get("uploadStatus") not in {"uploaded", "processed"}:
         raise RuntimeError("YouTube upload verification failed: YouTube has not accepted the uploaded video.")
     return {
         "video_id": video_id,
         "title": snippet.get("title", ""),
         "privacy_status": status.get("privacyStatus"),
+        "publish_at": status.get("publishAt"),
         "upload_status": status.get("uploadStatus"),
         "verified": True
     }
@@ -512,12 +558,12 @@ def upload_video():
     meta = json.loads((OUT / "metadata.json").read_text(encoding="utf-8"))
     fingerprint = meta.get("content_fingerprint") or hashlib.sha256(meta["title"].encode("utf-8")).hexdigest()
     marker = f"[pixelvice-moment:{fingerprint}]"
+    status, publish_at = upload_status()
     body = {
         "snippet": {"title": meta["title"][:100],
                     "description": meta["description"] + "\n\n" + marker,
                     "tags": meta["tags"], "categoryId": "20"},
-        "status": {"privacyStatus": "public" if PUBLISH_MODE == "public" else "private",
-                   "selfDeclaredMadeForKids": False}
+        "status": status
     }
     video_path = OUT / "pixelvice_short.mp4"
     if not video_path.is_file() or video_path.stat().st_size == 0:
@@ -576,6 +622,9 @@ def upload_video():
         print("Duplicate prevented using YouTube upload history:", existing_id)
         return receipt
 
+    if publish_at:
+        meta["publish_at"] = publish_at
+        (OUT / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     media = MediaFileUpload(str(video_path), mimetype="video/mp4", resumable=True, chunksize=8 * 1024 * 1024)
     request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
     response = None
