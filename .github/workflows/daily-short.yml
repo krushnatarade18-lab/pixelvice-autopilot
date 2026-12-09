@@ -49,6 +49,18 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+      - name: Cache Whisper model
+        # The tiny.en model (~75 MB) is downloaded from the HF Hub on the
+        # first transcribe; cache it across runs so a daily run never
+        # waits on a model download while the job clock is running.
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface/hub
+          key: whisper-tiny-en-${{ runner.os }}-faster-whisper-1.2.1
+      - name: Pre-download Whisper tiny.en model
+        # Fail fast here (minutes) instead of hanging mid-run: with a
+        # cache hit this is instant, on a miss it downloads once now.
+        run: python -u -c "from src.funny_moment_ai import preload_whisper_model; preload_whisper_model(); print('Whisper tiny.en model ready.')"
       - name: Start bgutil PO token server
         # Proven in debug run 48230630742 (Dec 2026): the GitHub runner's
         # Azure datacenter IP gets a YouTube challenge that node+ejs alone
@@ -74,7 +86,7 @@ jobs:
         # test_quality_control) still runs in the Tests workflow on
         # push. Running it here stalled the daily run: the real-render
         # test alone took 57+ min on a throttled runner (2026-12-09).
-        run: python -u -m unittest tests.test_creator_leaderboard tests.test_daily_history tests.test_discovery tests.test_download_latest_live_scan tests.test_edit_pipeline tests.test_fetch_top_video tests.test_funny_moment_ai tests.test_moment_analysis tests.test_mrbeast_edit tests.test_pipeline tests.test_ranking tests.test_scheduled_publish -v
+        run: python -u -m unittest tests.test_creator_leaderboard tests.test_daily_history tests.test_discovery tests.test_download_latest_live_scan tests.test_edit_pipeline tests.test_fetch_top_video tests.test_funny_moment_ai tests.test_moment_analysis tests.test_mrbeast_edit tests.test_pipeline tests.test_ranking tests.test_scheduled_publish tests.test_daily_run_voice -v
       - name: Download latest authorized live scan
         id: scan
         env:
@@ -140,6 +152,11 @@ jobs:
       - name: Run daily top-video path when no authorized feed is available
         id: dailyrun
         if: steps.scan.outputs.has_clips != 'true'
+        # A healthy run finishes in ~5-10 min (run 48240818174 reached
+        # upload in ~80s). If a network call hangs again, fail this step
+        # at 30 min instead of burning the full 60-min job timeout in
+        # silence — the per-phase prints now show exactly where it stuck.
+        timeout-minutes: 30
         env:
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}

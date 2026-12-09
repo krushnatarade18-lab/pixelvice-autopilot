@@ -4,9 +4,38 @@ Uses speech transcription plus audio-energy peaks and reaction-language cues.
 Scores are triage signals, not proof that a clip is funny; final context review
 and the existing rights/approval gates remain mandatory.
 """
+import os
 import re
 
 _WHISPER_MODEL = None
+WHISPER_MODEL_NAME = "tiny.en"
+
+
+def _whisper_download_root():
+    """Explicit model cache dir (env override) so CI can cache it.
+
+    Defaults to faster-whisper's own cache when unset, so local behaviour
+    is unchanged.
+    """
+    return os.environ.get("WHISPER_MODEL_DIR") or None
+
+
+def preload_whisper_model():
+    """Download/cache the tiny.en model now, outside the daily pipeline.
+
+    Run 48273781318 showed the model load starting mid-run (HF Hub
+    unauthenticated warning); pre-downloading it in a cached workflow
+    step means a daily run never waits on a model download while the
+    60-minute job clock is running. Returns the loaded model.
+    """
+    from faster_whisper import WhisperModel
+
+    global _WHISPER_MODEL
+    if _WHISPER_MODEL is None:
+        _WHISPER_MODEL = WhisperModel(
+            WHISPER_MODEL_NAME, device="cpu", compute_type="int8",
+            download_root=_whisper_download_root())
+    return _WHISPER_MODEL
 
 REACTION_TERMS = {
     "laugh": 2.0, "laughing": 2.0, "lmao": 2.5, "lol": 1.2,
@@ -59,7 +88,9 @@ def transcribe_media(path, start, duration):
     from faster_whisper import WhisperModel
 
     if _WHISPER_MODEL is None:
-        _WHISPER_MODEL = WhisperModel("tiny.en", device="cpu", compute_type="int8")
+        _WHISPER_MODEL = WhisperModel(
+            WHISPER_MODEL_NAME, device="cpu", compute_type="int8",
+            download_root=_whisper_download_root())
 
     with tempfile.TemporaryDirectory() as td:
         wav_path = Path(td) / "speech.wav"

@@ -75,6 +75,52 @@ MAX_CANDIDATES = fetch_top_video.MAX_CANDIDATES
 ANALYSIS_SECONDS = int(os.getenv("TOP_VIDEO_ANALYSIS_SECONDS", "1800"))
 AGREEMENT_REFERENCE = "TOP_VIDEO_NO_WRITTEN_PERMISSION_RECORDED"
 
+# Narration voice (Edge TTS) is a network call with no timeout of its own.
+# Run 48273781318 (9 Dec 2026) went silent for 57 minutes right after the
+# clip was extracted — the next step is make_voice — until the 60-minute
+# job timeout cancelled it. Bound it, retry once, then fail fast with a
+# clear message instead of burning the whole hour.
+VOICE_TIMEOUT_SECONDS = int(os.getenv("VOICE_TIMEOUT_SECONDS", "180"))
+VOICE_ATTEMPTS = 2
+
+
+def generate_narration(script, audio_path, timeout_seconds=VOICE_TIMEOUT_SECONDS,
+                       attempts=VOICE_ATTEMPTS):
+    """Generate narration with Edge TTS, bounded by a timeout.
+
+    ``pipeline.make_voice`` awaits a Microsoft Edge TTS stream with no
+    timeout; on a throttled runner that call can hang indefinitely. Run
+    it under ``asyncio.wait_for``, retry once, then raise so the run
+    fails fast with a readable cause instead of dying at the job timeout.
+    """
+    import time
+
+    attempt_count = max(1, int(attempts))
+    last_error = None
+    for attempt in range(1, attempt_count + 1):
+        print(f"Generating narration voice (attempt {attempt}/{attempt_count}, "
+              f"timeout {timeout_seconds}s)...", flush=True)
+        started = time.monotonic()
+        try:
+            async def _voice():
+                await asyncio.wait_for(
+                    pipeline.make_voice(script, audio_path),
+                    timeout=float(timeout_seconds),
+                )
+            asyncio.run(_voice())
+        except Exception as exc:  # TimeoutError, network error, TTS error
+            last_error = exc
+            print(f"Narration voice attempt {attempt} failed after "
+                  f"{time.monotonic() - started:.1f}s: "
+                  f"{type(exc).__name__}: {exc}", flush=True)
+            continue
+        print(f"Narration voice ready in {time.monotonic() - started:.1f}s.",
+              flush=True)
+        return audio_path
+    raise RuntimeError(
+        f"Narration voice failed after {attempt_count} attempts: "
+        f"{type(last_error).__name__}: {last_error}")
+
 
 def _duration(path):
     result = subprocess.run(
@@ -111,8 +157,11 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS):
     total = _duration(video_path)
     window_end = min(total, float(analysis_seconds))
     entry = {"_path": video_path, "_start": 0.0, "_end": window_end}
+    print(f"Detecting best moment in first {window_end:.0f}s "
+          f"(audio analysis + transcription)...", flush=True)
     windows = analyze_clip(entry)
     transcript = transcribe_media(video_path, 0.0, window_end)
+    print(f"Transcription done: {len(transcript)} segments.", flush=True)
     ranked = rank_review_windows(windows, transcript, top_n=8)
     if not ranked:
         return None
@@ -247,7 +296,7 @@ def run_main_path(audio_override=None):
         else:
             audio_path = pipeline.OUT / "voice.mp3"
             pipeline.OUT.mkdir(parents=True, exist_ok=True)
-            asyncio.run(pipeline.make_voice(script, audio_path))
+            generate_narration(script, audio_path)
         gameplay_clip = {
             "path": clip_path,
             "start_seconds": 0.0,
@@ -262,8 +311,11 @@ def run_main_path(audio_override=None):
             "(720p cap) at the user's explicit direction, with creator attribution. "
             "No written reuse permission is recorded for this video."
         )
+        print("Rendering Short (32-beat edit + QC)...", flush=True)
         pipeline.render(topic, script, audio_path,
                         gameplay_clips=[gameplay_clip], footage_note=footage_note)
+        print("Render done, QC passed.", flush=True)
+        print("Uploading to YouTube (scheduled 22:00 IST)...", flush=True)
         receipt = pipeline.upload_video()
         print(f"Top-video path complete: uploaded {receipt.get('video_id')} "
               f"(privacy: {receipt.get('privacy_status')}).")
