@@ -81,7 +81,7 @@ class FetchTopVideoTests(unittest.TestCase):
                 self.assertFalse(arg.startswith("--cookies"),
                                  f"cookie flag leaked into yt-dlp call: {cmd}")
 
-    def test_download_uses_rotating_player_clients(self):
+    def test_download_uses_po_token_player_clients(self):
         fake = FakeYtDlp([0])
         with patch.object(fetch, "_run_yt_dlp", fake):
             path = fetch.download_candidate(
@@ -91,7 +91,7 @@ class FetchTopVideoTests(unittest.TestCase):
         cmd = fake.calls[0]
         self.assertIn("--extractor-args", cmd)
         self.assertEqual(cmd[cmd.index("--extractor-args") + 1],
-                         "youtube:player_client=android,ios,tv")
+                         "youtube:player_client=mweb,tv,web")
         self._check_plain_command(fake.calls)
 
     def test_download_uses_cookies_secret_when_set(self):
@@ -116,7 +116,7 @@ class FetchTopVideoTests(unittest.TestCase):
         self.assertEqual(seen["mode"], "0o600")
         self.assertFalse(Path(seen["path"]).exists(),
                          "cookies temp file must be deleted after the attempts")
-        self.assertIn("youtube:player_client=android,ios,tv",
+        self.assertIn("youtube:player_client=mweb,tv,web",
                       fake.calls[0][fake.calls[0].index("--extractor-args") + 1])
 
     def test_download_plain_without_cookies_secret(self):

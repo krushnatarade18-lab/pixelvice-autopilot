@@ -118,17 +118,20 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
                        backoff_seconds=RETRY_BACKOFF_SECONDS):
     """Download one candidate with retries. Returns the file Path or None.
 
-    Plain yt-dlp plus the rotating player clients (android,ios,tv);
-    when the YOUTUBE_COOKIES secret is set, the owner's own exported
-    session cookies are also passed as ``--cookies`` (temp 0600 file,
-    deleted after the attempts, value never logged). A JS runtime is
-    also requested (``--js-runtimes node`` plus the remote ejs
-    components): without it YouTube's n-challenge fails with "The page
-    needs to be reloaded" (run #30, Dec 2026 — cookies fixed the
-    bot-check, the challenge still blocked every download). Node is
-    preinstalled on GitHub ubuntu runners. No other credentials, no
-    login, no browser flags. Each failed attempt waits ``backoff_seconds``
-    before the next try.
+    Plain yt-dlp with player clients mweb,tv,web; when the
+    YOUTUBE_COOKIES secret is set, the owner's own exported session
+    cookies are also passed as ``--cookies`` (temp 0600 file, deleted
+    after the attempts, value never logged). A JS runtime is also
+    requested (``--js-runtimes node`` plus the remote ejs components).
+    The clients matter: on the GitHub runner's Azure datacenter IP the
+    old android,ios,tv clients failed every download with "The page
+    needs to be reloaded" even with node+ejs+cookies (runs #30/#31),
+    because the PO-token flow never triggers for them. The bgutil PO
+    token server (started by the daily workflow on 127.0.0.1:4416) plus
+    the bgutil plugin mints GVS PO tokens for mweb/web — debug run
+    48230630742 downloaded 1.05 MiB with exit 0 using exactly these
+    clients. No other credentials, no login, no browser flags. Each
+    failed attempt waits ``backoff_seconds`` before the next try.
     """
     video_id = str(candidate.get("video_id", "")).strip()
     if not video_id:
@@ -148,7 +151,7 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
             cmd += ["--js-runtimes", "node",
                     "--remote-components", "ejs:github",
                     "--extractor-args",
-                    "youtube:player_client=android,ios,tv",
+                    "youtube:player_client=mweb,tv,web",
                     "-f", FORMAT, "-o", template, url]
             try:
                 result = _run_yt_dlp(cmd)

@@ -49,6 +49,25 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+      - name: Start bgutil PO token server
+        # Proven in debug run 48230630742 (Dec 2026): the GitHub runner's
+        # Azure datacenter IP gets a YouTube challenge that node+ejs alone
+        # cannot solve ("The page needs to be reloaded"). The bgutil server
+        # (v2.0.2, localhost only) mints GVS PO tokens; the plugin (in
+        # requirements.txt) auto-detects it at 127.0.0.1:4416. No token is
+        # printed or stored; the server is stopped after the daily run.
+        run: |
+          git clone --single-branch --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /tmp/bgutil
+          cd /tmp/bgutil/server
+          npm ci
+          npx tsc
+          nohup node build/main.js > /tmp/bgutil-server.log 2>&1 &
+          echo $! > /tmp/bgutil-server.pid
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:4416/ > /dev/null 2>&1; then echo "bgutil server UP after ${i}x2s"; break; fi
+            sleep 2
+          done
+          tail -3 /tmp/bgutil-server.log
       - name: Run pipeline checks
         run: python -m unittest discover -s tests -v
       - name: Download latest authorized live scan
@@ -140,6 +159,11 @@ jobs:
       - name: Explain why daily render was skipped
         if: steps.scan.outputs.has_clips != 'true'
         run: echo "No permission-checked gameplay feed was available; the daily top-video path ran instead (see its logs). No placeholder Short was rendered or uploaded from the authorized feed."
+      - name: Stop bgutil server
+        if: always()
+        run: |
+          kill $(cat /tmp/bgutil-server.pid) 2>/dev/null || true
+          tail -3 /tmp/bgutil-server.log || true
       - name: Save rendered video as workflow artifact
         if: always()
         uses: actions/upload-artifact@v4
