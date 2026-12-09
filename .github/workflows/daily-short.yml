@@ -152,11 +152,13 @@ jobs:
       - name: Run daily top-video path when no authorized feed is available
         id: dailyrun
         if: steps.scan.outputs.has_clips != 'true'
-        # A healthy run finishes in ~5-10 min (run 48240818174 reached
-        # upload in ~80s). If a network call hangs again, fail this step
-        # at 30 min instead of burning the full 60-min job timeout in
-        # silence — the per-phase prints now show exactly where it stuck.
-        timeout-minutes: 30
+        # Ultra-max pipeline is legitimately slower than the old one:
+        # full-quality download + moment detection + 60s 60fps render runs
+        # ~25-30 min end to end (measured 9 Dec 2026). Fail this step at
+        # 55 min instead of 30 so a healthy slow run is not killed, while
+        # a hung network call still fails fast — the per-phase prints show
+        # exactly where it stuck.
+        timeout-minutes: 55
         env:
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
