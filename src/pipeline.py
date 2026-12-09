@@ -34,6 +34,10 @@ PUBLISH_MODE = os.getenv("PUBLISH_MODE", "private").lower()
 # publishes it at 22:00 IST. IST has no daylight saving, so a fixed +05:30
 # offset is exact.
 PUBLISH_HOUR_IST = 22
+# PixelVice upload target (public channel ID). Used by the duplicate
+# check so it can resolve the uploads playlist by ID instead of
+# mine=True, which the upload-only OAuth scope cannot call.
+UPLOAD_CHANNEL_ID = os.getenv("YOUTUBE_CHANNEL_ID", "UCgq6wHWOiea7HIQq429X6Hw")
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -503,9 +507,38 @@ def record_published_moment(fingerprint, receipt):
 
 
 
-def find_existing_youtube_moment(youtube, fingerprint):
-    """Recover idempotency when YouTube upload succeeded but git state push did not."""
-    channel = youtube.channels().list(part="contentDetails", mine=True).execute()
+def read_only_youtube_client():
+    """API-key client for public read-only YouTube calls (no OAuth scopes).
+
+    Returns None when YOUTUBE_DATA_API_KEY is unset; the caller then falls
+    back to the OAuth client.
+    """
+    api_key = os.getenv("YOUTUBE_DATA_API_KEY", "")
+    if not api_key.strip():
+        return None
+    from googleapiclient.discovery import build
+    return build("youtube", "v3", developerKey=api_key, cache_discovery=False)
+
+
+def find_existing_youtube_moment(youtube, fingerprint, channel_id=None):
+    """Recover idempotency when YouTube upload succeeded but git state push did not.
+
+    Resolves the uploads playlist by channel ID when one is given. That
+    call works with an API key and with the upload-only OAuth scope, while
+    channels().list(mine=True) needs the youtube.readonly scope and fails
+    with 403 Insufficient Permission on the upload-only token (seen
+    2026-12-09). Without a channel ID it keeps the old mine=True path.
+
+    Caveat: an API-key client only sees public videos, so a still-private
+    scheduled duplicate from a crashed run would be missed here. The
+    persistent published-moment state and daily history remain the primary
+    guards for that case; adding youtube.readonly at the next re-auth
+    would close it.
+    """
+    if channel_id:
+        channel = youtube.channels().list(part="contentDetails", id=channel_id).execute()
+    else:
+        channel = youtube.channels().list(part="contentDetails", mine=True).execute()
     channels = channel.get("items", [])
     if not channels:
         raise RuntimeError("Duplicate upload check failed: authenticated channel not found.")
@@ -605,7 +638,8 @@ def upload_video():
         print("Duplicate prevented using daily-run history:", receipt["video_id"] or fingerprint)
         return receipt
 
-    existing = find_existing_youtube_moment(youtube, fingerprint)
+    read_client = read_only_youtube_client() or youtube
+    existing = find_existing_youtube_moment(read_client, fingerprint, channel_id=UPLOAD_CHANNEL_ID)
     if existing:
         existing_id = existing.get("id")
         verification = youtube.videos().list(part="snippet,status", id=existing_id).execute()

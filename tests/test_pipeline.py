@@ -443,6 +443,64 @@ class PipelineTests(unittest.TestCase):
         result = find_existing_youtube_moment(FakeYouTube(), "c" * 64)
         self.assertEqual(result["id"], "existing123")
 
+    def test_youtube_history_lookup_uses_channel_id_not_mine(self):
+        """Duplicate check resolves the playlist by channel ID (no mine=True).
+
+        Regression test for the 2026-12-09 403: channels().list(mine=True)
+        needs the youtube.readonly scope, which the upload-only OAuth token
+        does not have. With a channel ID the check must call id= instead.
+        """
+        from src.pipeline import find_existing_youtube_moment
+
+        class Request:
+            def __init__(self, value):
+                self.value = value
+            def execute(self):
+                return self.value
+
+        seen = {}
+
+        class FakeYouTube:
+            def channels(self):
+                return self
+            def playlistItems(self):
+                return self
+            def videos(self):
+                return self
+            def list(self, **kwargs):
+                # channels().list uses part=contentDetails + id=<channel>;
+                # videos().list uses part=snippet,status + id=<video ids>.
+                # Route on part, not on the id key, so the two do not collide.
+                if kwargs.get("part") == "contentDetails" and "id" in kwargs:
+                    seen["channel_id"] = kwargs["id"]
+                    return Request({"items": [{
+                        "contentDetails": {"relatedPlaylists": {"uploads": "uploads123"}}
+                    }]})
+                if kwargs.get("mine"):
+                    raise AssertionError("mine=True must not be called when a channel ID is given")
+                if kwargs.get("playlistId"):
+                    return Request({"items": [{
+                        "contentDetails": {"videoId": "existing123"}
+                    }]})
+                return Request({"items": [{
+                    "id": "existing123",
+                    "snippet": {"description": "Short [pixelvice-moment:" + "e" * 64 + "]"}
+                }]})
+
+        result = find_existing_youtube_moment(FakeYouTube(), "e" * 64, channel_id="UCgq6wHWOiea7HIQq429X6Hw")
+        self.assertEqual(result["id"], "existing123")
+        self.assertEqual(seen["channel_id"], "UCgq6wHWOiea7HIQq429X6Hw")
+
+    def test_read_only_client_needs_api_key(self):
+        from src.pipeline import read_only_youtube_client
+        import os
+        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("YOUTUBE_DATA_API_KEY", None)
+            self.assertIsNone(read_only_youtube_client())
+        with unittest.mock.patch.dict(os.environ, {"YOUTUBE_DATA_API_KEY": "test-key"}):
+            client = read_only_youtube_client()
+            self.assertIsNotNone(client)
+
     def test_youtube_history_lookup_returns_none_for_new_moment(self):
         from src.pipeline import find_existing_youtube_moment
 
