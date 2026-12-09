@@ -121,9 +121,14 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
     Plain yt-dlp plus the rotating player clients (android,ios,tv);
     when the YOUTUBE_COOKIES secret is set, the owner's own exported
     session cookies are also passed as ``--cookies`` (temp 0600 file,
-    deleted after the attempts, value never logged). No other credentials,
-    no login, no browser flags. Each failed attempt waits
-    ``backoff_seconds`` before the next try.
+    deleted after the attempts, value never logged). A JS runtime is
+    also requested (``--js-runtimes node`` plus the remote ejs
+    components): without it YouTube's n-challenge fails with "The page
+    needs to be reloaded" (run #30, Dec 2026 — cookies fixed the
+    bot-check, the challenge still blocked every download). Node is
+    preinstalled on GitHub ubuntu runners. No other credentials, no
+    login, no browser flags. Each failed attempt waits ``backoff_seconds``
+    before the next try.
     """
     video_id = str(candidate.get("video_id", "")).strip()
     if not video_id:
@@ -140,7 +145,9 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
             cmd = ["yt-dlp"]
             if cookies_path is not None:
                 cmd += ["--cookies", str(cookies_path)]
-            cmd += ["--extractor-args",
+            cmd += ["--js-runtimes", "node",
+                    "--remote-components", "ejs:github",
+                    "--extractor-args",
                     "youtube:player_client=android,ios,tv",
                     "-f", FORMAT, "-o", template, url]
             try:

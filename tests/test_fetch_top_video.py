@@ -129,6 +129,19 @@ class FetchTopVideoTests(unittest.TestCase):
         self.assertIsNotNone(path)
         self._check_plain_command(fake.calls)
 
+    def test_download_uses_js_runtime(self):
+        fake = FakeYtDlp([0])
+        with patch.object(fetch, "_run_yt_dlp", fake):
+            path = fetch.download_candidate(
+                candidate("vid1"), dest_dir=self.downloads, attempts=1, backoff_seconds=0)
+        self.assertIsNotNone(path)
+        cmd = fake.calls[0]
+        self.assertIn("--js-runtimes", cmd)
+        self.assertEqual(cmd[cmd.index("--js-runtimes") + 1], "node")
+        self.assertIn("--remote-components", cmd)
+        self.assertEqual(cmd[cmd.index("--remote-components") + 1], "ejs:github")
+        self._check_plain_command(fake.calls)
+
     def test_format_string_is_720p_capped(self):
         self.assertEqual(fetch.FORMAT,
                          "bestvideo[height<=720]+bestaudio/best[height<=720]")
