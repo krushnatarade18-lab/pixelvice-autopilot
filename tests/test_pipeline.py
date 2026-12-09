@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from src.pipeline import build_script, choose_topic, get_licensed_gameplay_clips
 from src.shorts_edit import _make_original_audio_bed, _make_visual, uses_gameplay
@@ -350,6 +350,83 @@ class PipelineTests(unittest.TestCase):
                         }]
                     })
 
+
+    def test_upload_verification_tolerates_403_read_back(self):
+        # Run 48316671923 (9 Dec 2026): videos.insert returned a video ID,
+        # then videos.list failed with HttpError 403 (upload-only OAuth
+        # scope cannot read it back). The run must accept the insert
+        # receipt instead of crashing after a successful upload.
+        from googleapiclient.errors import HttpError
+        from src import pipeline
+
+        class Resp:
+            status = 403
+            reason = "Forbidden"
+
+        def failing_client():
+            client = Mock()
+            client.videos.return_value.list.return_value.execute.side_effect = HttpError(
+                Resp(), b"insufficient authentication scopes")
+            return client
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            (out / "metadata.json").write_text(json.dumps({
+                "title": "Test Short", "publish_at": "2026-12-09T16:30:00Z"}), encoding="utf-8")
+            with patch.object(pipeline, "OUT", out), patch.object(pipeline, "PUBLISH_MODE", "private"):
+                receipt, verified = pipeline.verify_upload_or_accept(
+                    "video123", failing_client(), failing_client())
+                self.assertFalse(verified)
+                self.assertEqual(receipt["video_id"], "video123")
+                self.assertEqual(receipt["title"], "Test Short")
+                self.assertEqual(receipt["privacy_status"], "private")
+                self.assertEqual(receipt["publish_at"], "2026-12-09T16:30:00Z")
+                self.assertIn("verification_note", receipt)
+
+    def test_upload_verification_tolerates_private_video_invisible_to_api_key(self):
+        # An API-key client returns no items for a still-private scheduled
+        # video; that must not look like a failed upload.
+        from src import pipeline
+
+        def empty_client():
+            client = Mock()
+            client.videos.return_value.list.return_value.execute.return_value = {"items": []}
+            return client
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            (out / "metadata.json").write_text(json.dumps({
+                "title": "Test Short", "publish_at": "2026-12-09T16:30:00Z"}), encoding="utf-8")
+            with patch.object(pipeline, "OUT", out), patch.object(pipeline, "PUBLISH_MODE", "private"):
+                receipt, verified = pipeline.verify_upload_or_accept(
+                    "video123", empty_client(), empty_client())
+                self.assertFalse(verified)
+                self.assertEqual(receipt["video_id"], "video123")
+
+    def test_upload_verification_uses_read_client_when_it_sees_the_video(self):
+        from src import pipeline
+
+        def seeing_client():
+            client = Mock()
+            client.videos.return_value.list.return_value.execute.return_value = {
+                "items": [{
+                    "id": "video123",
+                    "snippet": {"title": "Test Short"},
+                    "status": {"privacyStatus": "private", "uploadStatus": "processed",
+                               "publishAt": "2026-12-09T16:30:00Z"}
+                }]}
+            return client
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            (out / "metadata.json").write_text(json.dumps({
+                "title": "Test Short", "publish_at": "2026-12-09T16:30:00Z"}), encoding="utf-8")
+            with patch.object(pipeline, "OUT", out), patch.object(pipeline, "PUBLISH_MODE", "private"):
+                receipt, verified = pipeline.verify_upload_or_accept(
+                    "video123", Mock(), seeing_client())
+                self.assertTrue(verified)
+                self.assertEqual(receipt["video_id"], "video123")
+                self.assertEqual(receipt["publish_at"], "2026-12-09T16:30:00Z")
 
     def test_content_fingerprint_is_stable_and_candidate_specific(self):
         from src.pipeline import content_fingerprint

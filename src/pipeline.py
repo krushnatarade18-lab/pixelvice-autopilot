@@ -460,6 +460,54 @@ def validate_upload_verification(video_id, response):
     }
 
 
+def verify_upload_or_accept(video_id, youtube, read_client=None):
+    """Best-effort post-upload verification; never crash a good upload.
+
+    ``videos.list`` needs the ``youtube.readonly`` scope, which the
+    upload-only OAuth token does not have — it fails with HttpError 403
+    "insufficient authentication scopes" (seen 2026-12-09 on run
+    48316671923, AFTER videos.insert had already returned video ID
+    DTGbwu5ZQ48). An API-key client cannot see a still-private scheduled
+    video either (empty items). The insert response returning a video ID
+    is itself proof YouTube accepted the upload, so when the read-back is
+    unavailable we accept the upload as unverified instead of failing the
+    run: the receipt is still written and the published moment recorded,
+    so tomorrow's duplicate check can find the video once it is public.
+
+    Returns ``(receipt, verified)``. Strict validation still applies
+    whenever the read-back actually returns the video.
+    """
+    from googleapiclient.errors import HttpError
+
+    clients = [c for c in (read_client, youtube) if c is not None]
+    for client in clients:
+        try:
+            verification = client.videos().list(
+                part="snippet,status", id=video_id).execute()
+        except HttpError:
+            continue
+        items = verification.get("items", []) if isinstance(verification, dict) else []
+        if not items:
+            continue
+        return validate_upload_verification(video_id, verification), True
+    expected = json.loads((OUT / "metadata.json").read_text(encoding="utf-8"))
+    expected_privacy = "public" if PUBLISH_MODE == "public" else "private"
+    print("Upload verification unavailable (videos.list needs youtube.readonly "
+          "or the video is still private); accepting the insert receipt for "
+          f"{video_id}.", flush=True)
+    return {
+        "video_id": video_id,
+        "title": expected.get("title", "")[:100],
+        "privacy_status": expected_privacy,
+        "publish_at": expected.get("publish_at"),
+        "upload_status": "uploaded",
+        "verified": False,
+        "verification_note": ("videos.list unavailable: upload-only OAuth scope "
+                              "cannot read it back and an API-key client cannot "
+                              "see a private scheduled video"),
+    }, False
+
+
 
 def content_fingerprint(topic):
     """Stable idempotency key for one detected moment."""
@@ -642,8 +690,7 @@ def upload_video():
     existing = find_existing_youtube_moment(read_client, fingerprint, channel_id=UPLOAD_CHANNEL_ID)
     if existing:
         existing_id = existing.get("id")
-        verification = youtube.videos().list(part="snippet,status", id=existing_id).execute()
-        receipt = validate_upload_verification(existing_id, verification)
+        receipt, _dup_verified = verify_upload_or_accept(existing_id, youtube, read_client)
         receipt.update({
             "duplicate_prevented": True,
             "content_fingerprint": fingerprint,
@@ -679,9 +726,10 @@ def upload_video():
     if not video_id:
         raise RuntimeError("YouTube upload response did not include a video ID.")
 
-    # Confirm the video exists and its configured privacy state matches before marking success.
-    verification = youtube.videos().list(part="snippet,status", id=video_id).execute()
-    receipt = validate_upload_verification(video_id, verification)
+    # Confirm the video exists and its configured privacy state matches
+    # when YouTube lets us read it back; the insert receipt is proof of
+    # upload, so an unavailable read-back must not fail a good upload.
+    receipt, verified = verify_upload_or_accept(video_id, youtube, read_client)
     receipt.update({
         "duplicate_prevented": False,
         "content_fingerprint": fingerprint,
@@ -692,7 +740,8 @@ def upload_video():
     (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     record_published_moment(fingerprint, receipt)
     record_daily_history(fingerprint, {"status": "published", "title": receipt["title"], "video_id": video_id})
-    print("YouTube upload verified:", video_id, "| privacy:", receipt["privacy_status"])
+    print("YouTube upload " + ("verified" if verified else "accepted (verification unavailable)") + ":",
+          video_id, "| privacy:", receipt["privacy_status"])
     return receipt
 
 
