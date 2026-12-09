@@ -27,7 +27,7 @@ concurrency:
 jobs:
   build-and-upload:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     env:
       PUBLISH_MODE: 'scheduled'  # Owner-directed 2026-12-08: upload in the 10:00 IST run, YouTube publishes it at 22:00 IST. QC-gated, no approval step.
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
@@ -138,7 +138,7 @@ jobs:
         env:
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
-        run: python src/daily_run.py
+        run: python -u src/daily_run.py
       - name: Persist verified upload fingerprint to prevent future duplicates
         if: success()
         run: |
