@@ -6,7 +6,8 @@ Fallback order
    discovery (``output/ranked_candidates.json``; discovery + ranking are
    run first when the file is missing), download the top video with
    yt-dlp (see ``src/fetch_top_video.py``), detect its best moment with
-   the existing analyze/rank modules, extract a 30-60s clip, render the
+   the existing analyze/rank modules, extract a 25-40s clip (one part shown
+   once, never looped), render the
    cinematic Short with ``pipeline.render()`` (which runs the QC gate),
    and upload it with ``pipeline.upload_video()`` (scheduled for 22:00 IST; which
    duplicate-checks via ``state/published_moments.json`` and the daily
@@ -56,6 +57,13 @@ try:
     from src import pipeline
     from src import rank_moments
     from src.analyze_authorized_clips import analyze_clip, rank_review_windows
+    from src.content_gates import (
+        DEFAULT_MOMENT_SECONDS,
+        MAX_MOMENT_SECONDS,
+        MIN_MOMENT_SECONDS,
+        is_gta_relevant,
+        transcript_is_usable,
+    )
     from src.funny_moment_ai import transcribe_media
 except ModuleNotFoundError:
     import daily_history
@@ -65,12 +73,21 @@ except ModuleNotFoundError:
     import pipeline
     import rank_moments
     from analyze_authorized_clips import analyze_clip, rank_review_windows
+    from content_gates import (
+        DEFAULT_MOMENT_SECONDS,
+        MAX_MOMENT_SECONDS,
+        MIN_MOMENT_SECONDS,
+        is_gta_relevant,
+        transcript_is_usable,
+    )
     from funny_moment_ai import transcribe_media
 
 ROOT = Path(__file__).resolve().parents[1]
 CREATORS = ROOT / "creators.json"
 DOWNLOAD_DIR = fetch_top_video.DOWNLOAD_DIR
-CLIP_SECONDS = 60
+# Moment window (ultra-max, 9 Dec 2026): 25-40s of contiguous footage, one
+# part shown once. The old 60s window forced a 15s clip to loop to 50s.
+CLIP_SECONDS = DEFAULT_MOMENT_SECONDS
 MAX_CANDIDATES = fetch_top_video.MAX_CANDIDATES
 ANALYSIS_SECONDS = int(os.getenv("TOP_VIDEO_ANALYSIS_SECONDS", "1800"))
 AGREEMENT_REFERENCE = "TOP_VIDEO_NO_WRITTEN_PERMISSION_RECORDED"
@@ -146,15 +163,23 @@ def ensure_ranked_candidates():
     return fetch_top_video.load_ranked_candidates()
 
 
-def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS):
+def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_score=None):
     """Best AI-ranked moment window in a downloaded video, or None.
 
     Moment detection reuses the existing analyze/rank modules. Only the
     first ``analysis_seconds`` (default 30 minutes) are analysed: a full
     multi-hour VOD would not finish inside the daily workflow window.
-    Returns the top window plus a 30-60s clip window centred on its peak.
+    Returns the top window plus a 25-40s clip window centred on its peak
+    (default 30s). Each ranked window is checked in order: its transcript
+    must be real speech, not song lyrics or Whisper-on-music garble
+    (9 Dec 2026: the SUPER IDOL lyrics were narrated as a GTA moment).
+    A window whose transcript is unusable is skipped, not narrated.
     """
     total = _duration(video_path)
+    if total < MIN_MOMENT_SECONDS:
+        print(f"Source is only {total:.0f}s; need at least {MIN_MOMENT_SECONDS}s "
+              "for a moment window.")
+        return None
     window_end = min(total, float(analysis_seconds))
     entry = {"_path": video_path, "_start": 0.0, "_end": window_end}
     print(f"Detecting best moment in first {window_end:.0f}s "
@@ -162,21 +187,40 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS):
     windows = analyze_clip(entry)
     transcript = transcribe_media(video_path, 0.0, window_end)
     print(f"Transcription done: {len(transcript)} segments.", flush=True)
-    ranked = rank_review_windows(windows, transcript, top_n=8)
+    ranked = rank_review_windows(windows, transcript, top_n=8,
+                                 source_score=source_score)
     if not ranked:
         return None
-    top = ranked[0]
-    peak = (float(top["start_seconds"]) + float(top["end_seconds"])) / 2
     clip_seconds = min(float(CLIP_SECONDS), total)
-    start = max(0.0, min(peak - clip_seconds / 2, total - clip_seconds))
-    end = start + clip_seconds
-    moment = dict(top)
-    moment.update({
-        "clip_start_seconds": round(start, 2),
-        "clip_end_seconds": round(end, 2),
-        "total_seconds": round(total, 2),
-    })
-    return moment
+    clip_seconds = max(MIN_MOMENT_SECONDS, min(MAX_MOMENT_SECONDS, clip_seconds))
+    for top in ranked:
+        peak = (float(top["start_seconds"]) + float(top["end_seconds"])) / 2
+        start = max(0.0, min(peak - clip_seconds / 2, total - clip_seconds))
+        end = start + clip_seconds
+        window_segments = [
+            seg for seg in transcript
+            if float(seg.get("end", 0)) >= start and float(seg.get("start", 0)) <= end
+        ]
+        usable, reason = transcript_is_usable(window_segments)
+        if not usable:
+            print(f"Moment at {start:.0f}s rejected: transcript {reason}; "
+                  "trying the next ranked window.")
+            continue
+        moment = dict(top)
+        moment.update({
+            "clip_start_seconds": round(start, 2),
+            "clip_end_seconds": round(end, 2),
+            "total_seconds": round(total, 2),
+            "transcript_usable": usable,
+            "transcript_reject_reason": "",
+            "transcript_status": reason,
+            "transcript_excerpt": " ".join(
+                str(seg.get("text", "")).strip() for seg in window_segments
+            )[:500],
+        })
+        return moment
+    print("No ranked window has usable speech; trying the next candidate.")
+    return None
 
 
 def extract_clip(source, start, end, dest):
@@ -219,6 +263,18 @@ def build_topic(candidate, moment, fingerprint, game):
     )
     cues = list(moment.get("reaction_cues") or [])
     excerpt = " ".join(str(moment.get("transcript_excerpt", "")).split())
+    # Viral-max (9 Dec 2026): the narration budget is ~2.4 words/second of
+    # clip. The raw excerpt can be ~100 words — one sentence that long
+    # blows the whole budget and gets dropped, leaving a script that never
+    # says what actually happened (the 9 Dec e2e script was 47 words of
+    # intro for a 60 s video). Cap it at 50 words; the full excerpt stays
+    # in transcript_excerpt for the record.
+    excerpt_words = excerpt.split()
+    what_happened = " ".join(excerpt_words[:50]) if excerpt_words else ""
+    # Ultra-max: the topic carries the gate results so the script builder
+    # and the render QC can enforce them. The game claim is only honest
+    # because the candidate passed is_gta_relevant() before download.
+    clip_seconds = float(moment["clip_end_seconds"] - moment["clip_start_seconds"])
     return {
         "title": f"A standout {game} moment from {creator}",
         "game": game,
@@ -226,15 +282,22 @@ def build_topic(candidate, moment, fingerprint, game):
         "moment_type": "AI_CANDIDATE_REQUIRES_CONTEXT_REVIEW",
         "creator_name": creator,
         "setup": f"{creator} posted a video, and this section is the moment the AI review flagged.",
-        "what_happened": excerpt or "The audio rises sharply during this section of the video.",
+        "what_happened": what_happened or "The audio rises sharply during this section of the video.",
         "why_it_landed": (
             "AI reaction cues detected: " + ", ".join(cues)
             if cues
             else "The audio and speech signals make this a review candidate; surrounding context still matters."
         ),
         "ai_highlight_score": moment.get("ai_highlight_score", 0),
+        "viral_score": moment.get("viral_score", 0),
         "reaction_cues": cues,
         "transcript_excerpt": excerpt,
+        "transcript_usable": moment.get("transcript_usable", True),
+        "transcript_reject_reason": moment.get("transcript_reject_reason", ""),
+        "transcript_status": moment.get("transcript_status", "speech"),
+        "no_speech": moment.get("transcript_status") == "no-speech",
+        "gta_relevant": True,
+        "clip_duration_seconds": clip_seconds,
         "candidate_audio_energy_dbfs": moment.get("audio_energy_dbfs"),
         "source_url": fetch_top_video.watch_url(candidate),
         "source_video_id": candidate.get("video_id", ""),
@@ -248,12 +311,30 @@ def build_topic(candidate, moment, fingerprint, game):
 
 
 def run_main_path(audio_override=None):
-    """Try the yt-dlp top-video path. Returns the upload receipt or None."""
+    """Try the yt-dlp top-video path. Returns the upload receipt or None.
+
+    Ultra-max (9 Dec 2026): candidates are filtered by the GTA 6
+    relevance gate FIRST (title/description must show GTA 6 gameplay;
+    music/dance/IRL/meme rejected), then the top gated candidates are
+    tried. If nothing passes the gate, the run reports
+    "no GTA 6 moment today" and uploads nothing.
+    """
     candidates = ensure_ranked_candidates()
     if not candidates:
         print("Top-video path: no ranked candidates available.")
         return None
-    for candidate in candidates[:MAX_CANDIDATES]:
+    gated = []
+    for candidate in candidates:
+        relevant, reason = is_gta_relevant(candidate)
+        if relevant:
+            gated.append(candidate)
+        else:
+            print(f"Skipping {candidate.get('video_id', '')}: not a GTA 6 "
+                  f"gameplay candidate ({reason}).")
+    if not gated:
+        print("no GTA 6 moment today")
+        return None
+    for candidate in gated[:MAX_CANDIDATES]:
         video_id = str(candidate.get("video_id", "")).strip()
         video_path = fetch_top_video.download_candidate(candidate)
         if video_path is None:
@@ -261,7 +342,9 @@ def run_main_path(audio_override=None):
         moment = None
         clip_path = None
         try:
-            moment = detect_top_moment(video_path)
+            moment = detect_top_moment(
+                video_path,
+                source_score=candidate.get("audience_response_score"))
             if moment is None:
                 print(f"No usable moment detected in {video_id}; trying the next candidate.")
                 continue
@@ -308,12 +391,15 @@ def run_main_path(audio_override=None):
         }
         footage_note = (
             f"Top-ranked creator video from {creator}, downloaded with yt-dlp "
-            "(720p cap) at the user's explicit direction, with creator attribution. "
+            "(best quality up to 2160p) at the user's explicit direction, with creator attribution. "
             "No written reuse permission is recorded for this video."
         )
         print("Rendering Short (32-beat edit + QC)...", flush=True)
         pipeline.render(topic, script, audio_path,
-                        gameplay_clips=[gameplay_clip], footage_note=footage_note)
+                        gameplay_clips=[gameplay_clip], footage_note=footage_note,
+                        target_duration_seconds=float(
+                            moment["clip_end_seconds"] - moment["clip_start_seconds"]))
+
         print("Render done, QC passed.", flush=True)
         print("Uploading to YouTube (scheduled 22:00 IST)...", flush=True)
         receipt = pipeline.upload_video()

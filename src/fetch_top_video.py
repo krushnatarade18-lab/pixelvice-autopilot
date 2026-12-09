@@ -45,8 +45,11 @@ except ModuleNotFoundError:
 ROOT = Path(__file__).resolve().parents[1]
 DOWNLOAD_DIR = ROOT / "output" / "downloads"
 RANKED = RANKED_PATH
-# 720p cap: best video at or under 720p plus best audio, else best <=720p.
-FORMAT = "bestvideo[height<=720]+bestaudio/best[height<=720]"
+# Best quality, up to 2160p (4K): the creator's own quality, never more.
+# 9 Dec 2026 the user ordered downloads at the quality the creator made
+# (4K when the source is 4K). Most Shorts are 1080p — yt-dlp takes the
+# best the source actually has; nothing is upscaled to fake 4K.
+FORMAT = "bestvideo[height<=2160]+bestaudio/best[height<=2160]"
 # Env var holding the exported Netscape cookies.txt (GitHub secret
 # YOUTUBE_COOKIES). Unset/empty means plain download, as before.
 COOKIES_ENV_VAR = "YOUTUBE_COOKIES"
@@ -206,7 +209,7 @@ def delete_download(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Download the top-ranked discovered creator video (yt-dlp, 720p cap).")
+        description="Download the top-ranked discovered creator video (yt-dlp, best quality up to 2160p).")
     parser.add_argument("--max-candidates", type=int, default=MAX_CANDIDATES)
     parser.add_argument("--attempts", type=int, default=MAX_ATTEMPTS)
     parser.add_argument("--backoff-seconds", type=float, default=RETRY_BACKOFF_SECONDS)

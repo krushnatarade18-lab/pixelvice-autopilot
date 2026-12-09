@@ -12,9 +12,9 @@ import wave
 from pathlib import Path
 
 try:
-    from src.funny_moment_ai import score_window, transcribe_media
+    from src.funny_moment_ai import score_window, transcribe_media, viral_score
 except ModuleNotFoundError:  # Direct execution: python src/analyze_authorized_clips.py
-    from funny_moment_ai import score_window, transcribe_media
+    from funny_moment_ai import score_window, transcribe_media, viral_score
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "output" / "audio_moment_candidates.json"
@@ -88,17 +88,27 @@ def analyze_clip(entry):
     return rows
 
 
-def rank_review_windows(windows, transcript, top_n=8):
-    """Score all windows with transcript + audio, then keep distinct top candidates."""
+def rank_review_windows(windows, transcript, top_n=8, source_score=None):
+    """Score all windows with transcript + audio, then keep distinct top candidates.
+
+    Sorted by viral_score (highlight + speech density + reaction density
+    + source heat) so the moment with the highest viral potential comes
+    first — not just the loudest window.
+    """
     scored = []
     for window in windows:
         signals = score_window(
             window["start_seconds"], window["end_seconds"],
             window["audio_energy_dbfs"], transcript
         )
-        scored.append({**window, **signals})
+        viral = viral_score(
+            signals,
+            float(window["end_seconds"]) - float(window["start_seconds"]),
+            source_score=source_score)
+        scored.append({**window, **signals, **viral})
     scored.sort(
         key=lambda row: (
+            float(row.get("viral_score", 0)),
             float(row.get("ai_highlight_score", 0)),
             float(row.get("audio_energy_dbfs", -120))
         ),

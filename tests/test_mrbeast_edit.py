@@ -40,10 +40,18 @@ class MrBeastEditTests(unittest.TestCase):
         self.assertEqual(BEAT_COUNT, 32)
 
     def test_narration_splits_into_32_beats(self):
-        script = " ".join(f"word{i}" for i in range(160))
+        # Ultra-max: each beat shows a complete phrase, never a mid-phrase
+        # fragment (9 Dec 2026: "is worth a closer"). A phrase may span
+        # two beats, so the joined chunks can repeat words.
+        script = ("Okay, this is a test. Watch the stunt unfold here. "
+                  "Tell us what you think, and follow for more.") * 4
         chunks = split_narration_captions(script, BEAT_COUNT)
         self.assertEqual(len(chunks), 32)
-        self.assertEqual(" ".join(chunks).split(), script.split())
+        phrases = set(split_narration_captions.__wrapped__ if False else [])
+        from src.content_gates import split_into_phrases
+        phrase_set = set(split_into_phrases(script))
+        for chunk in chunks:
+            self.assertIn(chunk, phrase_set)
 
     def test_hook_title_is_biggest_and_captions_are_bigger(self):
         # HUD caption was 43, now 58; card title was 82, now 96.
@@ -90,10 +98,10 @@ class MrBeastEditTests(unittest.TestCase):
 
     def test_scene_duration_snaps_to_whole_frames(self):
         # 45 s / 32 beats = 1.40625 s is a fractional frame: the segment
-        # container outruns its frames and concat drifts off 25 fps.
+        # container outruns its frames and concat drifts off 60 fps.
         for total in (45.0, 48.0, 50.3, 60.0):
             scene = scene_duration_for(total, BEAT_COUNT)
-            self.assertAlmostEqual(scene * 25, round(scene * 25))
+            self.assertAlmostEqual(scene * 60, round(scene * 60))
             self.assertLessEqual(abs(scene * BEAT_COUNT - total), 0.75)
 
     def test_bed_events_align_to_cuts_and_five_second_impacts(self):

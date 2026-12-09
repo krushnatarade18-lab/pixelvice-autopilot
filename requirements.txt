@@ -5,5 +5,8 @@ google-auth>=2.28.0
 google-auth-oauthlib>=1.2.0
 google-auth-httplib2>=0.2.0
 faster-whisper>=1.1.0
+# faster-whisper 1.2.1 calls av.open(metadata_errors=...) which PyAV 15+
+# removed; pin av below 14 so a fresh install cannot break transcription.
+av>=11,<14
 yt-dlp==2026.12.6
 bgutil-ytdlp-pot-provider==2.0.2

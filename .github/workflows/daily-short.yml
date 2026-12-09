@@ -86,7 +86,7 @@ jobs:
         # test_quality_control) still runs in the Tests workflow on
         # push. Running it here stalled the daily run: the real-render
         # test alone took 57+ min on a throttled runner (2026-12-09).
-        run: python -u -m unittest tests.test_creator_leaderboard tests.test_daily_history tests.test_discovery tests.test_download_latest_live_scan tests.test_edit_pipeline tests.test_fetch_top_video tests.test_funny_moment_ai tests.test_moment_analysis tests.test_mrbeast_edit tests.test_pipeline tests.test_ranking tests.test_scheduled_publish tests.test_daily_run_voice -v
+        run: python -u -m unittest tests.test_content_gates tests.test_creator_leaderboard tests.test_daily_history tests.test_discovery tests.test_download_latest_live_scan tests.test_edit_pipeline tests.test_fetch_top_video tests.test_funny_moment_ai tests.test_moment_analysis tests.test_mrbeast_edit tests.test_pipeline tests.test_ranking tests.test_scheduled_publish tests.test_daily_run_voice tests.test_ultra_max_profile tests.test_viral_max -v
       - name: Download latest authorized live scan
         id: scan
         env:

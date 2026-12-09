@@ -20,6 +20,72 @@ def _whisper_download_root():
     return os.environ.get("WHISPER_MODEL_DIR") or None
 
 
+def _decode_audio_16k(path, start=None, duration=None):
+    """Decode audio to a 16 kHz mono float32 numpy array (Whisper input).
+
+    faster-whisper 1.2.1 decodes file paths with PyAV's ``av.open(...,
+    metadata_errors="ignore")`` — but PyAV 15+ removed that argument, so
+    any fresh install (pip resolves ``av>=11`` with no upper bound, i.e.
+    av 19) crashes every transcription with
+    ``TypeError: open() got an unexpected keyword argument
+    'metadata_errors'``. Decoding with ffmpeg and passing the array
+    skips PyAV entirely, so transcription works whatever av is installed.
+    """
+    import subprocess
+
+    import numpy as np
+
+    cmd = ["ffmpeg", "-y", "-v", "error"]
+    if start is not None:
+        cmd += ["-ss", str(start)]
+    if duration is not None:
+        cmd += ["-t", str(duration)]
+    cmd += ["-i", str(path), "-vn", "-ac", "1", "-ar", "16000",
+            "-f", "s16le", "-"]
+    result = subprocess.run(cmd, check=True, capture_output=True, timeout=600)
+    pcm = np.frombuffer(result.stdout, dtype=np.int16)
+    return pcm.astype(np.float32) / 32768.0
+
+
+def _model_is_cached():
+    """True when the tiny.en model files are already in the local cache."""
+    from pathlib import Path
+
+    root = _whisper_download_root()
+    if root:
+        base = Path(root)
+        if (base / "model.bin").exists():
+            return True
+        return any(base.rglob("model.bin"))
+    cache = (Path.home() / ".cache" / "huggingface" / "hub"
+             / f"models--Systran--faster-whisper-{WHISPER_MODEL_NAME}")
+    return any(cache.rglob("model.bin")) if cache.exists() else False
+
+
+def _ensure_whisper_model():
+    """Load (and cache) the Whisper model, without a needless Hub call.
+
+    faster-whisper contacts the HF Hub on every model load even when the
+    model is cached — and on 9 Dec 2026 that call hung for ~10 minutes
+    through this VM's egress proxy before dying with
+    ``httpx2.RemoteProtocolError: Server disconnected without sending a
+    response``. When the files are already cached, set HF_HUB_OFFLINE=1
+    first so the load is instant and purely local. When they are not
+    cached (first run / cache miss) the Hub stays reachable so the
+    download still works.
+    """
+    from faster_whisper import WhisperModel
+
+    global _WHISPER_MODEL
+    if _WHISPER_MODEL is None:
+        if _model_is_cached():
+            os.environ["HF_HUB_OFFLINE"] = "1"
+        _WHISPER_MODEL = WhisperModel(
+            WHISPER_MODEL_NAME, device="cpu", compute_type="int8",
+            download_root=_whisper_download_root())
+    return _WHISPER_MODEL
+
+
 def preload_whisper_model():
     """Download/cache the tiny.en model now, outside the daily pipeline.
 
@@ -28,14 +94,7 @@ def preload_whisper_model():
     step means a daily run never waits on a model download while the
     60-minute job clock is running. Returns the loaded model.
     """
-    from faster_whisper import WhisperModel
-
-    global _WHISPER_MODEL
-    if _WHISPER_MODEL is None:
-        _WHISPER_MODEL = WhisperModel(
-            WHISPER_MODEL_NAME, device="cpu", compute_type="int8",
-            download_root=_whisper_download_root())
-    return _WHISPER_MODEL
+    return _ensure_whisper_model()
 
 REACTION_TERMS = {
     "laugh": 2.0, "laughing": 2.0, "lmao": 2.5, "lol": 1.2,
@@ -79,27 +138,133 @@ def score_window(start, end, energy_dbfs, transcript_segments):
     }
 
 
-def transcribe_media(path, start, duration):
-    """Transcribe only a permission-cleared time range with a small English model."""
-    import tempfile
+def viral_score(signals, window_seconds, source_score=None):
+    """Viral-potential score (0-100) for one moment window.
+
+    The old ranking sorted by ai_highlight_score alone (energy +
+    reaction words). A window can be loud without being watchable, so
+    the viral score also weighs how much is actually said and how
+    reaction-dense the speech is, plus how hot the source video already
+    is with viewers (view velocity + engagement, when known):
+
+    - 40% ai_highlight_score (audio energy + reaction language)
+    - 25% speech density (words/second, conversational ~3 wps)
+    - 20% reaction density (reaction-term hits per word)
+    - 15% source heat (the candidate's audience_response_score / 100)
+
+    It is a ranking signal, not a prediction of views: no score can
+    promise 2-3M views. It only picks the moment most likely to hold
+    a viewer past the first second.
+    """
+    highlight = float(signals.get("ai_highlight_score", 0) or 0) / 100.0
+    excerpt = str(signals.get("transcript_excerpt", "") or "")
+    words = excerpt.split()
+    seconds = max(0.5, float(window_seconds or 2.0))
+    density = min(1.0, (len(words) / seconds) / 3.0)
+    lowered = excerpt.lower()
+    hits = 0
+    for phrase in REACTION_TERMS:
+        hits += len(re.findall(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", lowered))
+    reaction_density = min(1.0, (hits / max(1, len(words))) * 10.0) if words else 0.0
+    heat = 0.0
+    if source_score is not None:
+        try:
+            heat = max(0.0, min(1.0, float(source_score) / 100.0))
+        except (TypeError, ValueError):
+            heat = 0.0
+    score = 100 * (0.40 * highlight + 0.25 * density
+                   + 0.20 * reaction_density + 0.15 * heat)
+    return {
+        "viral_score": round(score, 2),
+        "viral_speech_density": round(density, 3),
+        "viral_reaction_density": round(reaction_density, 3),
+        "viral_source_heat": round(heat, 3),
+    }
+
+
+def transcribe_words(path, script=None):
+    """Word-level timestamps for narration audio (word-by-word captions).
+
+    ULTRA MAX profile: the kinetic captions are timed from Whisper word
+    timestamps of the narration itself (AI audio synchronization), not
+    from an even split of the script. Returns a list of
+    ``{"word": str, "start": float, "end": float}`` in spoken order.
+
+    Fallback: when Whisper fails, returns no words, or its word count
+    disagrees with the script (outside 0.5x-1.5x — e.g. it hallucinated
+    on music or silence), the script words are spread evenly across the
+    audio duration instead. An even split is a timing estimate, not
+    measured sync, and is only used when measured timestamps are not
+    trustworthy. Returns [] when there is no script and no usable words.
+    """
     import subprocess
     from pathlib import Path
+
     global _WHISPER_MODEL
-    from faster_whisper import WhisperModel
-
     if _WHISPER_MODEL is None:
-        _WHISPER_MODEL = WhisperModel(
-            WHISPER_MODEL_NAME, device="cpu", compute_type="int8",
-            download_root=_whisper_download_root())
+        _ensure_whisper_model()
 
-    with tempfile.TemporaryDirectory() as td:
-        wav_path = Path(td) / "speech.wav"
-        subprocess.run([
-            "ffmpeg", "-y", "-v", "error", "-ss", str(start), "-t", str(duration),
-            "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", str(wav_path)
-        ], check=True, capture_output=True)
-        segments, _ = _WHISPER_MODEL.transcribe(str(wav_path), vad_filter=True, beam_size=1)
-        return [
-            {"start": start + float(s.start), "end": start + float(s.end), "text": s.text}
-            for s in segments
-        ]
+    script_words = str(script or "").split()
+
+    def _even_split(duration):
+        if not script_words or duration <= 0:
+            return []
+        step = duration / len(script_words)
+        return [{"word": word, "start": round(i * step, 3),
+                 "end": round((i + 1) * step, 3)}
+                for i, word in enumerate(script_words)]
+
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            check=True, capture_output=True, text=True, timeout=60)
+        duration = float(probe.stdout.strip())
+    except (subprocess.SubprocessError, ValueError, OSError):
+        duration = 0.0
+    try:
+        segments, _ = _WHISPER_MODEL.transcribe(
+            _decode_audio_16k(path), vad_filter=True, beam_size=1,
+            word_timestamps=True)
+        words = []
+        for segment in segments:
+            for word in (segment.words or []):
+                text = str(word.word or "").strip()
+                if text:
+                    words.append({"word": text,
+                                  "start": round(float(word.start), 3),
+                                  "end": round(float(word.end), 3)})
+    except Exception:
+        words = []
+    if script_words and (not words
+                         or not 0.5 <= len(words) / len(script_words) <= 1.5):
+        return _even_split(duration)
+    if not words:
+        return _even_split(duration)
+    if script_words:
+        # The captions must show the narration, not Whisper's guess: if
+        # most of the recognised words do not appear in the script at all
+        # (music, a different speaker, hallucination), the timestamps are
+        # not trustworthy — spread the script words evenly instead.
+        import re
+        norm = lambda text: re.sub(r"[^a-z0-9']", "", str(text).lower())
+        script_set = {norm(word) for word in script_words if norm(word)}
+        recognised = [norm(word["word"]) for word in words if norm(word["word"])]
+        matched = sum(1 for word in recognised if word in script_set)
+        if recognised and script_set and matched / len(recognised) < 0.5:
+            return _even_split(duration)
+    return words
+
+
+def transcribe_media(path, start, duration):
+    """Transcribe only a permission-cleared time range with a small English model."""
+    global _WHISPER_MODEL
+    if _WHISPER_MODEL is None:
+        _ensure_whisper_model()
+
+    audio = _decode_audio_16k(path, start=start, duration=duration)
+    segments, _ = _WHISPER_MODEL.transcribe(audio, vad_filter=True, beam_size=1)
+    return [
+        {"start": start + float(s.start), "end": start + float(s.end), "text": s.text}
+        for s in segments
+    ]

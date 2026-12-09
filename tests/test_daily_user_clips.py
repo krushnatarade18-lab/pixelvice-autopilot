@@ -320,10 +320,16 @@ class DailyUserClipsTests(unittest.TestCase):
     # -- real render through pipeline.render ------------------------------------
 
     def test_real_render_through_pipeline_render(self):
-        self._approve(self._fingerprint())
+        # Ultra-max: the render never loops footage to fill time, so the
+        # fixture needs a real 40s distinct window for a 45s render
+        # (28 footage beats x 1.4s each). A 5s window in a 45s video was
+        # exactly the 9 Dec 2026 bug.
+        make_clip(self.clip, seconds=45)
+        row = self._candidate(end_seconds=41.0)
+        self._approve(self._fingerprint(row))
         _make_original_audio_bed(self.audio, 45.0)
         analysis = patch.object(daily.analyze_user_short_clips, "main",
-                                side_effect=lambda: self._write_candidates([self._candidate()]))
+                                side_effect=lambda: self._write_candidates([row]))
         upload = patch.object(pipeline, "upload_video",
                               return_value={"video_id": "vid123", "privacy_status": "private"})
         with analysis, upload, patch.dict(os.environ, {"PUBLISH_MODE": "private"}):

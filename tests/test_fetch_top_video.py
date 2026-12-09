@@ -56,7 +56,7 @@ class FakeYtDlp:
             stdout="", stderr="" if rc == 0 else "ERROR: Video unavailable")
 
 
-def candidate(video_id, title="Test video", creator="TestCreator"):
+def candidate(video_id, title="Test video in GTA 6", creator="TestCreator"):
     return {"video_id": video_id, "title": title,
             "configured_creator": creator, "channel_title": creator,
             "audience_response_score": 90.0, "view_count": 1000}
@@ -142,9 +142,11 @@ class FetchTopVideoTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--remote-components") + 1], "ejs:github")
         self._check_plain_command(fake.calls)
 
-    def test_format_string_is_720p_capped(self):
+    def test_format_string_is_best_quality_up_to_4k(self):
+        # Ultra-max (9 Dec 2026): download the creator's own quality, up
+        # to 2160p. The old 720p cap threw away quality for no reason.
         self.assertEqual(fetch.FORMAT,
-                         "bestvideo[height<=720]+bestaudio/best[height<=720]")
+                         "bestvideo[height<=2160]+bestaudio/best[height<=2160]")
 
     def test_retry_succeeds_on_third_attempt(self):
         fake = FakeYtDlp([1, 1, 0])

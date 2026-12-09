@@ -8,12 +8,15 @@ from src.shorts_edit import motion_preset_for_scene, split_narration_captions, u
 
 class EditPipelineTests(unittest.TestCase):
     def test_narration_captions_preserve_script_words_in_order(self):
-        script = " ".join(f"word{i}" for i in range(120))
+        # Ultra-max: chunks are complete phrases in script order, never
+        # word-count slices. A phrase may repeat across beats.
+        script = ("Okay, this is a test. Watch the stunt unfold here. "
+                  "Tell us what you think, and follow for more.") * 4
         chunks = split_narration_captions(script, 32)
         self.assertEqual(len(chunks), 32)
-        self.assertEqual(" ".join(chunks).split(), script.split())
-        lengths = [len(chunk.split()) for chunk in chunks]
-        self.assertLessEqual(max(lengths) - min(lengths), 1)
+        from src.content_gates import captions_are_complete_phrases
+        ok, reason = captions_are_complete_phrases(script, chunks)
+        self.assertTrue(ok, reason)
 
     def test_narration_captions_skip_too_short_scripts(self):
         self.assertEqual(split_narration_captions("Only a few words", 32), [])
@@ -55,13 +58,13 @@ class EditPipelineTests(unittest.TestCase):
             clip = {"path": path, "start_seconds": 2, "end_seconds": 8}
             info = {"streams": [{"codec_type": "video"}], "format": {"duration": "10"}}
             self.assertEqual(validate_gameplay_source(clip, info), 10.0)
-    def test_render_preflight_accepts_vertical_25fps_with_audio(self):
+    def test_render_preflight_accepts_vertical_60fps_with_audio(self):
         info = {"format": {"duration": "48.0"}, "streams": [
-            {"codec_type": "video", "width": 1080, "height": 1920, "r_frame_rate": "25/1"},
+            {"codec_type": "video", "width": 1080, "height": 1920, "r_frame_rate": "60/1"},
             {"codec_type": "audio", "sample_rate": "48000", "channels": 2, "duration": "48.0"}
         ]}
         result = validate_render_media(info)
-        self.assertEqual(result["fps"], 25.0)
+        self.assertEqual(result["fps"], 60.0)
         self.assertEqual(result["sample_rate"], 48000)
 
     def test_render_preflight_rejects_wrong_frame_rate(self):
@@ -69,12 +72,12 @@ class EditPipelineTests(unittest.TestCase):
             {"codec_type": "video", "width": 1080, "height": 1920, "r_frame_rate": "30/1"},
             {"codec_type": "audio", "sample_rate": "48000", "channels": 2, "duration": "48.0"}
         ]}
-        with self.assertRaisesRegex(RuntimeError, "25 FPS"):
+        with self.assertRaisesRegex(RuntimeError, "60 FPS"):
             validate_render_media(info)
 
     def test_render_preflight_rejects_audio_that_ends_early(self):
         info = {"format": {"duration": "48.0"}, "streams": [
-            {"codec_type": "video", "width": 1080, "height": 1920, "r_frame_rate": "25/1"},
+            {"codec_type": "video", "width": 1080, "height": 1920, "r_frame_rate": "60/1"},
             {"codec_type": "audio", "sample_rate": "48000", "channels": 2, "duration": "40.0"}
         ]}
         with self.assertRaisesRegex(RuntimeError, "audio does not cover"):

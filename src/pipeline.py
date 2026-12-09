@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -73,7 +74,7 @@ def upload_status():
         None,
     )
 
-FPS = 25
+FPS = 60  # ULTRA MAX profile: 60 fps output.
 SCENE_SECONDS = 3.5
 
 
@@ -89,6 +90,46 @@ def choose_topic():
     if not topics:
         raise RuntimeError(f"{queue_path.name} has no entries")
     return topics[date.today().toordinal() % len(topics)]
+
+
+def _clean_excerpt(text, max_words=50):
+    """Clean a raw transcript excerpt for narration.
+
+    Live transcripts repeat themselves ("We compete differently. We
+    compete differently.") and run on without punctuation. For the
+    voice-over, drop consecutive repeated 2-4 word phrases, cap at
+    ``max_words``, and cut back to the last sentence end inside the cap
+    so the narration does not stop mid-thought. The raw excerpt stays
+    untouched in ``transcript_excerpt`` for the record — only the spoken
+    version is cleaned, and nothing is added or invented.
+    """
+    words = str(text or "").split()
+    if not words:
+        return ""
+    # Drop a consecutive repeat of the same 2-4 word phrase.
+    cleaned = []
+    i = 0
+    while i < len(words):
+        repeated = False
+        for size in (4, 3, 2):
+            if i + 2 * size <= len(words) and words[i:i + size] == words[i + size:i + 2 * size]:
+                cleaned.extend(words[i:i + size])
+                i += 2 * size
+                repeated = True
+                break
+        if not repeated:
+            cleaned.append(words[i])
+            i += 1
+    if len(cleaned) > max_words:
+        cut = cleaned[:max_words]
+        # Cut back to the last sentence end inside the cap, if one is
+        # close enough to keep most of the content.
+        for j in range(len(cut) - 1, max(0, len(cut) - 16), -1):
+            if cut[j].endswith((".", "!", "?")):
+                cut = cut[:j + 1]
+                break
+        cleaned = cut
+    return " ".join(cleaned)
 
 
 def build_script(topic):
@@ -112,23 +153,90 @@ def build_script(topic):
             "What did you notice? Follow Pixelvice for more gaming moments with context."
         )
     if topic.get("moment_type"):
+        # Honest narration (ultra-max, 9 Dec 2026): describe ONLY what the
+        # moment analysis actually shows. The old template claimed
+        # "It happened in Grand Theft Auto VI" for every video and pasted
+        # the raw transcript excerpt — which is how a meme song's garbled
+        # lyrics ("did it change in the jungle ocean?") ended up narrated
+        # as a GTA moment. The game sentence appears only when the
+        # candidate passed the GTA 6 relevance gate, the transcript is
+        # quoted only when it was judged real speech, and the script is
+        # capped to the clip length so the voice never outruns the video.
         title = topic["title"].strip()
         setup = topic.get("setup", "").strip()
-        what_happened = topic.get("what_happened", "").strip()
-        why_it_landed = topic.get("why_it_landed", "").strip()
         creator = topic.get("creator_name", "").strip()
         game = topic.get("game", "").strip()
-        attribution = f"This moment comes from {creator}. " if creator else ""
-        game_context = f"It happened in {game}. " if game else ""
-        return (
-            f"Okay, this live-stream moment is worth a closer look. {title}. "
-            f"{attribution}{game_context}{setup} {what_happened} "
-            f"Here's why viewers reacted: {why_it_landed} "
-            "The funny part is the contrast between what everyone expected and what actually happened. "
-            "We're breaking down the context, the reaction, and the detail you might have missed. "
-            "This is commentary and analysis, not just a clip repost. "
-            "What would your reaction have been? Tell us below, and follow Pixelvice for more international gaming moments."
-        )
+        # The game claim is honest only when the candidate passed the
+        # relevance gate (automated main path) or the topic does not come
+        # from the automated path at all (human-reviewed / legacy topics).
+        main_path = topic.get("approval_mode") == "AUTOMATED_TOP_VIDEO"
+        game_ok = bool(game) and (topic.get("gta_relevant") is True or not main_path)
+        # Viral-max (9 Dec 2026): the first second decides whether anyone
+        # stays. "Okay, this live-stream moment is worth a closer look"
+        # is a weak pattern interrupt. Open with "Wait for it" + the
+        # creator's own title (their words, proven to attract clicks) —
+        # a prompt, not a claim, so it stays honest.
+        if (game_ok or not main_path) and title:
+            opening = f"Wait for it. {title}."
+        else:
+            opening = "Okay, this live-stream moment is worth a closer look."
+        sentences = [opening]
+
+        def _sentence(text):
+            text = str(text).strip()
+            if not text:
+                return ""
+            return text if text.endswith((".", "!", "?")) else text + "."
+
+        if creator:
+            sentences.append(f"This moment comes from {creator}.")
+        if game_ok:
+            sentences.append(f"It happened in {game}.")
+        if setup:
+            sentences.append(_sentence(setup))
+        if topic.get("transcript_usable") is not False:
+            what_happened = topic.get("what_happened", "").strip()
+            if what_happened:
+                # A raw transcript excerpt can be ~100 words in one
+                # run-on sentence. The budget loop drops any sentence
+                # that does not fit — which used to drop the excerpt
+                # entirely (9 Dec e2e: 47 words of intro for a 60 s
+                # video). Cap it at 50 words so the script always says
+                # what actually happened.
+                what_happened = _clean_excerpt(what_happened)
+                sentences.append(_sentence(what_happened))
+            elif topic.get("no_speech"):
+                sentences.append("There is no commentary in this clip. The gameplay speaks for itself.")
+        else:
+            sentences.append("There is no clear speech in this clip, so listen to the game audio and watch what happens.")
+        why_it_landed = topic.get("why_it_landed", "").strip()
+        if why_it_landed and topic.get("transcript_usable") is not False:
+            sentences.append(_sentence(f"Here is why viewers reacted: {why_it_landed}"))
+        sentences.append("Watch the gameplay, the setup, and the reaction, and judge the context for yourself.")
+        sentences.append("This is commentary and analysis, not just a clip repost.")
+        # Loop-back ending (viral-max): the last line flows into the
+        # opening "Wait for it", so a re-watch feels like a continuation
+        # instead of a restart — the Shorts loop trick, without repeating
+        # any footage (Krishna's no-repeat rule still holds: only the
+        # words echo, never the frames).
+        sentences.append("And here it comes again. Wait for it.")
+        sentences.append("What would your reaction have been? Tell us below, and follow Pixelvice for more international gaming moments.")
+        clip_seconds = topic.get("clip_duration_seconds")
+        if clip_seconds:
+            # ~2.4 words per second of narration: the voice finishes
+            # inside the clip instead of being cut off mid-sentence.
+            # (KittenTTS at speed 1.2 and Edge TTS at +5% both speak
+            # ~2.5 words/second, so 2.4 leaves a small safety margin.)
+            budget = max(20, int(float(clip_seconds) * 2.4))
+            kept, words = [], 0
+            for sentence in sentences:
+                sentence_words = len(sentence.split())
+                if kept and words + sentence_words > budget:
+                    break
+                kept.append(sentence)
+                words += sentence_words
+            sentences = kept
+        return " ".join(sentences)
     title = topic["title"].strip()
     angle = topic.get("angle", topic.get("setup", "A gaming moment worth understanding.")).strip()
     game = topic.get("game", "Gaming").strip()
@@ -266,7 +374,7 @@ def get_licensed_gameplay_clips():
     return clips
 
 
-def validate_edit_timeline(timeline, actual_duration):
+def validate_edit_timeline(timeline, actual_duration, transition_seconds=0.0):
     scenes = timeline.get("scenes", [])
     if timeline.get("scene_count") != BEAT_COUNT or len(scenes) != BEAT_COUNT:
         raise RuntimeError(f"Preflight failed: expected {BEAT_COUNT} timed editorial scenes.")
@@ -275,7 +383,11 @@ def validate_edit_timeline(timeline, actual_duration):
     for expected_scene, scene in enumerate(scenes, 1):
         start = float(scene.get("start_seconds", -1))
         end = float(scene.get("end_seconds", -1))
-        if abs(start - previous_end) > 0.01 or end <= start:
+        # With cinematic transitions each scene starts one transition
+        # earlier than the previous scene ends (cross-dissolve overlap);
+        # with hard cuts it must start exactly at the previous end.
+        expected_start = 0.0 if expected_scene == 1 else previous_end - transition_seconds
+        if abs(start - expected_start) > 0.01 or end <= start:
             raise RuntimeError("Preflight failed: edit timeline contains an invalid or overlapping scene.")
         if scene.get("scene") != expected_scene:
             raise RuntimeError("Preflight failed: edit timeline scene numbering is not sequential.")
@@ -313,29 +425,228 @@ def validate_edit_timeline(timeline, actual_duration):
     return scenes
 
 
-def validate_render_media(media_info):
+def validate_render_media(media_info, expected_resolution=(1080, 1920),
+                          expected_duration_range=(44.0, 61.0)):
     # Structural checks live in src.quality_control so the render gate and
     # the final-MP4 gate can never drift apart; this stays a thin wrapper
     # so existing callers keep the same return value and error style.
+    # Ultra-max: the expected resolution/duration follow the render's
+    # target (native source resolution, 25-60s moment window) instead of
+    # always assuming 1080x1920 / 44-61s.
     try:
         from .quality_control import check_media_info
     except ImportError:
         from quality_control import check_media_info
-    reasons, details = check_media_info(media_info)
+    reasons, details = check_media_info(
+        media_info,
+        expected_duration_range=expected_duration_range,
+        expected_resolution=expected_resolution,
+    )
     if reasons:
         raise RuntimeError("Preflight failed: " + "; ".join(reasons))
     return {"duration": details["duration"], "fps": details["fps"],
             "sample_rate": details["sample_rate"], "channels": details["channels"]}
 
-def render(topic, script, audio_path, gameplay_clips=None, footage_note=None):
+_SEO_STOPWORDS = {"the", "and", "with", "this", "that", "from", "your",
+                 "what", "when", "best", "most", "ever", "just", "into", "about"}
+
+
+def _title_keywords(source_title, limit=5):
+    """Meaningful keywords from the creator's own video title."""
+    words = []
+    for raw in re.findall(r"[A-Za-z0-9]+", str(source_title or "")):
+        word = raw.strip()
+        if len(word) >= 4 and word.lower() not in _SEO_STOPWORDS and word not in words:
+            words.append(word)
+    return words[:limit]
+
+
+def build_seo_metadata(topic, footage_sentence=""):
+    """Search-optimised title, description and tags for a US audience.
+
+    The title uses the creator's own video title (their words, already
+    proven to attract clicks) plus the creator name — capped at YouTube's
+    100-character title limit. The description opens with the questions
+    people actually search for. Tags mix the GTA 6 keyword set, the
+    creator, and keywords from the source title (max 15 tags, 500 chars
+    total, YouTube's limits). Nothing here invents a claim: every
+    keyword comes from the source title, the creator, or the game.
+    """
+    creator = str(topic.get("creator_name", "") or "").strip()
+    game = str(topic.get("game", "Gaming") or "Gaming").strip()
+    source_title = str(topic.get("source_title", "") or "").strip()
+    base = source_title or str(topic.get("title", "") or "Gaming moment")
+    title = f"{base} | {creator} #Shorts" if creator else f"{base} #Shorts"
+    if len(title) > 100:
+        cut = title[:100]
+        title = cut.rsplit(" ", 1)[0] if " " in cut else cut
+    questions = [
+        f"What happens in this {game} moment from {creator}?" if creator else f"What happens in this {game} moment?",
+        f"Is this the best {game} clip from {creator}?" if creator else f"Is this the best {game} clip?",
+        f"Why is everyone sharing this {game} moment?",
+    ]
+    description = (
+        "\n".join(questions)
+        + f"\n\nOriginal commentary and analysis about {game} and international livestream culture. "
+        + "Edited with fast cuts, word-by-word captions, reframing and original sound design. "
+        + (f"Moment from {creator}'s video: {source_title}. " if source_title and creator else "")
+        + (f"{footage_sentence} " if footage_sentence else "")
+        + "A public stream link is not proof of reuse permission."
+        + f"\n\n#Gaming #StreamerMoments #Shorts #{game.replace(' ', '')}"
+    )
+    tags = []
+    for tag in [game, game.replace(" VI", " 6"), "Grand Theft Auto 6",
+                "Grand Theft Auto VI", "GTA 6", "GTA VI",
+                "GTA 6 gameplay", "GTA 6 funny moments", "GTA 6 Shorts",
+                "GTA 6 clips", creator, "Gaming", "StreamerMoments",
+                "LiveStream", "Shorts"]:
+        if tag and tag not in tags:
+            tags.append(tag)
+    for word in _title_keywords(source_title):
+        tag = f"GTA 6 {word.lower()}"
+        if tag not in tags:
+            tags.append(tag)
+    tags = [t for t in tags if t][:15]
+    total = 0
+    kept = []
+    for tag in tags:
+        if total + len(tag) + 1 > 500:
+            break
+        kept.append(tag)
+        total += len(tag) + 1
+    return {"title": title, "description": description, "tags": kept}
+
+
+def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
+    """1080x1920 thumbnail from the moment-peak frame + hook text.
+
+    Grabs one frame near the middle of the clip (the moment window is
+    centred on its peak), darkens it, and overlays the hook in big white
+    text with a gold PixelVice bar. Free (ffmpeg + Pillow only) and saved
+    as output/thumbnail.jpg for the upload step to use via thumbnails.set.
+    Returns the output path, or None when the frame grab fails.
+    """
+    import tempfile
+
+    clip_path = Path(clip_path)
+    if not clip_path.is_file():
+        return None
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(clip_path)],
+            check=True, capture_output=True, text=True, timeout=60)
+        duration = max(1.0, float(probe.stdout.strip()))
+    except (subprocess.SubprocessError, ValueError, OSError):
+        duration = 30.0
+    hook = str(topic.get("source_title") or topic.get("title") or "GTA 6").strip()
+    creator = str(topic.get("creator_name", "") or "").strip().upper()
+    with tempfile.TemporaryDirectory() as td:
+        frame = Path(td) / "frame.jpg"
+        grab = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-ss", f"{duration * peak_fraction:.2f}",
+             "-i", str(clip_path), "-frames:v", "1", str(frame)],
+            capture_output=True, text=True, timeout=120)
+        if grab.returncode or not frame.is_file():
+            return None
+        image = Image.open(frame).convert("RGB")
+        scale = max(1080 / image.width, 1920 / image.height)
+        resized = image.resize((int(image.width * scale) + 1,
+                                int(image.height * scale) + 1), Image.LANCZOS)
+        left = (resized.width - 1080) // 2
+        top = (resized.height - 1920) // 2
+        image = resized.crop((left, top, left + 1080, top + 1920))
+        overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        draw.rectangle((0, 1100, 1080, 1920), fill=(4, 10, 30, 185))
+        image = Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
+        draw = ImageDraw.Draw(image)
+        gold = (255, 190, 60)
+        draw.rectangle((80, 120, 80 + 260, 132), fill=gold)
+        draw.text((80, 150), "PIXELVICE", font=get_font(64, bold=True),
+                  fill=(255, 255, 255))
+        if creator:
+            draw.text((80, 230), creator, font=get_font(44, bold=True), fill=gold)
+        # Wrap by PIXELS, not characters: at 110 px bold, a 16-char
+        # line like "GTA 6! (FASTEST" is wider than the frame and runs off
+        # the right edge (9 Dec 2026 e2e thumbnail). Shrink the font if a
+        # single word still does not fit.
+        max_text_width = 1080 - 160
+        font_size = 110
+        while font_size >= 60:
+            font = get_font(font_size, bold=True)
+            lines = []
+            current = ""
+            for word in hook.upper().split():
+                trial = f"{current} {word}".strip()
+                if font.getlength(trial) <= max_text_width:
+                    current = trial
+                else:
+                    if current:
+                        lines.append(current)
+                    current = word
+            if current:
+                lines.append(current)
+            if len(lines) <= 4 and all(font.getlength(line) <= max_text_width
+                                       for line in lines):
+                break
+            font_size -= 10
+        lines = lines[:4]
+        y = 1180
+        for line in lines:
+            draw.text((80, y), line, font=get_font(font_size, bold=True),
+                      fill=(255, 255, 255),
+                      stroke_width=3, stroke_fill=(0, 0, 0))
+            y += 130
+        draw.rounded_rectangle((80, 1740, 80 + 330, 1810), radius=18, fill=gold)
+        draw.text((105, 1755), "GTA 6", font=get_font(52, bold=True), fill=(10, 10, 30))
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        image.save(output_path, "JPEG", quality=88)
+    return Path(output_path)
+
+
+def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
+           target_duration_seconds=None, target_resolution=None):
+    """Render + QC gate. ``target_duration_seconds`` / ``target_resolution``
+    come from the daily main path (moment window 25-60s, native source
+    resolution); the legacy paths leave them unset and keep the old
+    45-60s / 1080x1920 behaviour.
+    """
     OUT.mkdir(exist_ok=True)
     if gameplay_clips is None:
         gameplay_clips = get_licensed_gameplay_clips()
+    if target_resolution is None and gameplay_clips:
+        # Native source resolution: render at the quality the creator made.
+        try:
+            from .shorts_edit import native_render_resolution, probe_video_source
+        except ImportError:
+            from shorts_edit import native_render_resolution, probe_video_source
+        target_resolution = native_render_resolution(
+            probe_video_source(gameplay_clips[0]["path"]))
+    if target_resolution is None:
+        target_resolution = (1080, 1920)
+    if target_duration_seconds is not None:
+        expected_duration_range = (25.0, 60.0)
+    else:
+        expected_duration_range = (44.0, 61.0)
     attribution_lines = []
     for clip in gameplay_clips:
         if clip.get("attribution_required"):
             attribution_lines.append(clip.get("attribution_text") or f"Footage: {clip.get('creator_name') or 'authorized creator'}")
     attribution_note = ("\n\nCreator attribution:\n" + "\n".join(dict.fromkeys(attribution_lines))) if attribution_lines else ""
+    # Word-by-word kinetic captions (ULTRA MAX): Whisper word timestamps
+    # of the narration audio. Falls back to an even split of the script
+    # when Whisper cannot measure the timing — the captions still show the
+    # script words, in order, at measured-or-even spacing.
+    try:
+        from .funny_moment_ai import transcribe_words
+    except ImportError:
+        from funny_moment_ai import transcribe_words
+    word_timings = transcribe_words(audio_path, script)
+    if not word_timings:
+        raise RuntimeError("Preflight failed: no word timings for the kinetic captions.")
+    if len(word_timings) < 8:
+        raise RuntimeError("Preflight failed: too few word timings for the kinetic captions.")
     with tempfile.TemporaryDirectory() as td:
         duration = render_heavy_short(
             topic=topic,
@@ -344,6 +655,10 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None):
             output_path=OUT / "pixelvice_short.mp4",
             temp_root=td,
             narration_script=script,
+            target_duration=target_duration_seconds,
+            target_width=target_resolution[0],
+            target_height=target_resolution[1],
+            word_timings=word_timings,
         )
         timeline_source = Path(td) / "edit_timeline.json"
         if not timeline_source.is_file():
@@ -355,21 +670,49 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None):
         check=True, capture_output=True, text=True
     )
     media_info = json.loads(probe.stdout)
-    media_quality = validate_render_media(media_info)
+    media_quality = validate_render_media(
+        media_info, expected_resolution=target_resolution,
+        expected_duration_range=expected_duration_range)
     actual_duration = media_quality["duration"]
     timeline = json.loads((OUT / "edit_timeline.json").read_text(encoding="utf-8"))
-    scenes = validate_edit_timeline(timeline, actual_duration)
+    scenes = validate_edit_timeline(
+        timeline, actual_duration,
+        transition_seconds=float(timeline.get("transition_seconds", 0.0)))
+    # Word-caption inspection (ULTRA MAX QC): the kinetic captions must
+    # exist and cover the narration — the last word must end inside the
+    # video, not run past it.
+    if float(word_timings[-1]["end"]) > actual_duration + 1.0:
+        raise RuntimeError("Preflight failed: word captions run past the video duration.")
+    if float(word_timings[0]["start"]) < 0:
+        raise RuntimeError("Preflight failed: word captions start before the video.")
+    # Content QC (fix 6): relevance, no-repeat footage, honest narration,
+    # complete-phrase captions. A failure here means no upload at all.
+    try:
+        from .content_gates import validate_content_qc
+    except ImportError:
+        from content_gates import validate_content_qc
+    # ULTRA MAX: the timeline captions are editorial (headline/subline),
+    # not narration captions — the narration is carried by the word-by-word
+    # kinetic captions, whose timings were inspected above. Passing
+    # captions_from_narration=True here would wrongly check editorial
+    # headlines against the script's phrases.
+    validate_content_qc(topic, script, scenes,
+                        captions_from_narration=False)
     try:
         from .quality_control import check_final_mp4
     except ImportError:
         from quality_control import check_final_mp4
-    quality_control = check_final_mp4(OUT / "pixelvice_short.mp4")
+    quality_control = check_final_mp4(
+        OUT / "pixelvice_short.mp4",
+        expected_duration_range=expected_duration_range,
+        expected_resolution=target_resolution)
     if not quality_control["passed"]:
         raise RuntimeError("Preflight failed: quality control: " + "; ".join(quality_control["reasons"]))
     (OUT / "preflight.json").write_text(json.dumps({
         "status": "PASS",
         "duration_seconds": round(actual_duration, 2),
-        "resolution": "1080x1920",
+        "resolution": f"{target_resolution[0]}x{target_resolution[1]}",
+        "content_qc": "PASS",
         "fps": media_quality["fps"],
         "audio_sample_rate": media_quality["sample_rate"],
         "audio_channels": media_quality["channels"],
@@ -385,6 +728,7 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None):
         "source_timecodes_required": True,
         "ai_detector": "faster-whisper tiny.en + reaction-language/audio-energy scoring",
         "ai_highlight_score": topic.get("ai_highlight_score"),
+        "viral_score": topic.get("viral_score"),
         "reaction_cues": topic.get("reaction_cues", []),
         "funny_moment_confirmed": False,
         "human_context_review_required": topic.get("approval_mode") != "HUMAN_REVIEW",
@@ -399,19 +743,25 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None):
         footage_note.strip() + " " if footage_note
         else "Any creator footage used is listed in the permission-checked media manifest. "
     )
+    seo = build_seo_metadata(topic, footage_sentence=footage_sentence)
+    thumbnail_path = None
+    if gameplay_clips:
+        try:
+            thumbnail_path = make_thumbnail(topic, gameplay_clips[0]["path"],
+                                            OUT / "thumbnail.jpg")
+        except Exception as exc:  # Thumbnail is a bonus, never a blocker.
+            print(f"Thumbnail generation failed ({exc}); continuing without one.")
     (OUT / "metadata.json").write_text(json.dumps({
-        "title": topic["title"] + " | Pixelvice Gaming Moments #Shorts",
+        "title": seo["title"],
         "content_fingerprint": content_fingerprint(topic),
-        "description": (
-            f"Original commentary and analysis about {topic.get('game', 'gaming')} and international livestream culture. "
-            "Edited with fast cuts, captions, reframing and original sound design. "
-            f"{footage_sentence}"
-            "A public stream link is not proof of reuse permission."
-            f"{attribution_note}\n\n#Gaming #StreamerMoments #Shorts"
-        ),
-        "tags": ["Gaming", "StreamerMoments", topic.get("game", "Gaming"), "LiveStream", "Shorts"],
+        "description": seo["description"] + f"{attribution_note}",
+        "tags": seo["tags"],
+        "thumbnail": "thumbnail.jpg" if thumbnail_path else None,
         "privacy": PUBLISH_MODE,
-        "target_duration_seconds": 60,
+        "target_duration_seconds": (round(float(target_duration_seconds), 2)
+                                    if target_duration_seconds is not None else 60),
+        "render_resolution": f"{target_resolution[0]}x{target_resolution[1]}",
+        "gta_relevant": topic.get("gta_relevant"),
         "rendered_duration_seconds": round(actual_duration, 2),
         "footage_status": "AUTHORIZED_CLIPS_READY" if gameplay_clips else "WAITING_FOR_AUTHORIZED_CLIPS",
         "authorized_clip_count": len(gameplay_clips),

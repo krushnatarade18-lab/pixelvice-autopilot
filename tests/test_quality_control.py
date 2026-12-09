@@ -23,7 +23,7 @@ GOOD_RANGE = (4.0, 6.0)
 DURATION = "5"
 
 
-def _render(path, *, size="1080x1920", rate=25, audio="sine", video="testsrc2",
+def _render(path, *, size="1080x1920", rate=60, audio="sine", video="testsrc2",
             duration=DURATION, preset="veryfast"):
     """Render a short MP4; audio is 'sine', 'silent', or None (no track)."""
     # testsrc2 takes size=/rate=; the color source takes s=/r=.
@@ -39,7 +39,9 @@ def _render(path, *, size="1080x1920", rate=25, audio="sine", video="testsrc2",
         cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
     cmd += ["-t", duration, "-map", "0:v"]
     if audio is not None:
-        cmd += ["-map", "1:a", "-c:a", "aac"]
+        # The real render outputs 48 kHz stereo; the "good" fixture must
+        # match it (the sine source is mono by default).
+        cmd += ["-map", "1:a", "-c:a", "aac", "-ar", "48000", "-ac", "2"]
     else:
         cmd += ["-an"]
     cmd += ["-c:v", "libx264", "-preset", preset, "-pix_fmt", "yuv420p",
@@ -68,16 +70,34 @@ class QualityControlTests(unittest.TestCase):
         cls.good_long = root / "good_long.mp4"
         _render(cls.good_long, duration="45", preset="ultrafast")
         cls.missing = root / "does_not_exist.mp4"
+        cls.mono96 = root / "mono96.mp4"
+        subprocess.run([
+            "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+            "-i", "testsrc2=size=1080x1920:rate=60",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=96000",
+            "-t", DURATION, "-map", "0:v", "-map", "1:a",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-r", "60", "-c:a", "aac", "-ar", "96000", "-ac", "1", str(cls.mono96)],
+            check=True, capture_output=True, text=True)
 
     @classmethod
     def tearDownClass(cls):
         cls._td.cleanup()
 
+    def test_96khz_mono_audio_fails_qc(self):
+        # Regression (9 Dec 2026 e2e): loudnorm's 192 kHz upsample leaked
+        # through amix and the render came out 96 kHz mono. That is not a
+        # valid Short — QC must fail it, not upload it.
+        result = check_final_mp4(self.mono96, expected_duration_range=(0, 60))
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("48 kHz stereo" in r for r in result["reasons"]),
+                        result["reasons"])
+
     def test_good_file_passes_with_empty_reasons(self):
         result = check_final_mp4(self.good, GOOD_RANGE)
         self.assertTrue(result["passed"], result["reasons"])
         self.assertEqual(result["reasons"], [])
-        self.assertEqual(result["details"]["fps"], 25.0)
+        self.assertEqual(result["details"]["fps"], 60.0)
         self.assertEqual((result["details"]["width"], result["details"]["height"]), (1080, 1920))
         self.assertEqual(result["details"]["sample_rate"], 48000)
 
@@ -94,7 +114,7 @@ class QualityControlTests(unittest.TestCase):
     def test_wrong_fps_fails(self):
         result = check_final_mp4(self.wrong_fps, GOOD_RANGE)
         self.assertFalse(result["passed"])
-        self.assertTrue(any("25 FPS" in reason for reason in result["reasons"]))
+        self.assertTrue(any("60 FPS" in reason for reason in result["reasons"]))
 
     def test_too_short_duration_fails_with_default_range(self):
         # A 5s file is far below the real 44-61s Short window.

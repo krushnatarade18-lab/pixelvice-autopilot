@@ -9,7 +9,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
-W, H, FPS = 1080, 1920, 25
+# ULTRA MAX profile (9 Dec 2026): 60 s, vertical 9:16, 1080x1920, 60 FPS.
+W, H, FPS = 1080, 1920, 60
 
 # MrBeast-style edit (owner-approved 2026-12-07): 32 fast beats, big kinetic
 # captions, aggressive punch zooms, a slam-in hook on scene 1, and
@@ -31,22 +32,31 @@ def motion_preset_for_scene(index):
     return presets[(int(index) - 1) % len(presets)]
 
 
-def _zoompan_filter(index):
-    """Aggressive punch zoom: 1.00 -> ~1.14 inside one ~1.4 s scene.
+def _zoompan_filter(index, width=W, height=H, frames=None):
+    """Aggressive punch zoom: 1.00 -> ~1.14 inside one scene.
 
     zoompan's `on` is the output frame counter, so the zoom is deterministic
-    per frame. Punch-ins and punch-outs alternate across scenes.
+    per frame. Punch-ins and punch-outs alternate across scenes. The output
+    size follows the render's target resolution. At 60 fps a beat has ~2.4x
+    the frames of the old 25 fps cut, so when ``frames`` is given the zoom
+    step is 0.14/frames (the zoom completes over the beat instead of
+    slamming to the cap in the first half-second); the wobble periods are
+    scaled the same way. Without ``frames`` the legacy 0.004 step is kept.
     """
     preset = motion_preset_for_scene(index)
+    step = 0.14 / max(1, int(frames)) if frames else 0.004
     if preset.startswith("punch_in"):
-        zoom = "min(1+on*0.004,1.14)"
+        zoom = f"min(1+on*{step:.6f},1.14)"
     else:
-        zoom = "max(1.14-on*0.004,1.0)"
+        zoom = f"max(1.14-on*{step:.6f},1.0)"
+    fscale = FPS / 25.0
     if preset in ("punch_in_left", "punch_out_left"):
-        x, y = "iw/2-(iw/zoom/2)+sin(on/45)*18", "ih/2-(ih/zoom/2)+cos(on/55)*24"
+        x, y = (f"iw/2-(iw/zoom/2)+sin(on/{45 * fscale:.0f})*18",
+                f"ih/2-(ih/zoom/2)+cos(on/{55 * fscale:.0f})*24")
     else:
-        x, y = "iw/2-(iw/zoom/2)-sin(on/41)*24", "ih/2-(ih/zoom/2)+cos(on/49)*16"
-    return f"zoompan=z='{zoom}':x='{x}':y='{y}':d=1:s={W}x{H}:fps={FPS}"
+        x, y = (f"iw/2-(iw/zoom/2)-sin(on/{41 * fscale:.0f})*24",
+                f"ih/2-(ih/zoom/2)+cos(on/{49 * fscale:.0f})*16")
+    return f"zoompan=z='{zoom}':x='{x}':y='{y}':d=1:s={int(width)}x{int(height)}:fps={FPS}"
 
 
 def scene_duration_for(duration, beat_count=BEAT_COUNT):
@@ -62,16 +72,20 @@ def scene_duration_for(duration, beat_count=BEAT_COUNT):
 
 
 def split_narration_captions(script, beat_count):
-    """Split narration into balanced, ordered caption chunks for the 32-scene edit."""
-    words = str(script or "").split()
-    if not words or len(words) < beat_count:
-        return []
-    chunks = []
-    for index in range(beat_count):
-        start = round(index * len(words) / beat_count)
-        end = round((index + 1) * len(words) / beat_count)
-        chunks.append(" ".join(words[start:end]))
-    return chunks
+    """Split narration into caption chunks for the 32-scene edit.
+
+    Ultra-max fix (9 Dec 2026): the old split cut the script into equal
+    word counts, so captions ended mid-phrase ("is worth a closer",
+    "VI. IShowSpeed posted a"). Each beat now shows the complete phrase
+    covering that beat's position, so a phrase may span two beats but is
+    never cut mid-phrase. Implemented in src.content_gates so the same
+    rule is unit-tested and reused by the QC gate.
+    """
+    try:
+        from .content_gates import split_narration_captions as _split
+    except ImportError:
+        from content_gates import split_narration_captions as _split
+    return _split(script, beat_count)
 
 
 def uses_gameplay(index, total, has_gameplay):
@@ -109,21 +123,28 @@ def _fit_lines(draw, text, font, max_width, max_lines=3):
     return lines[:max_lines]
 
 
-def _make_visual(path, headline, caption, index, total, footage=False):
+def _make_visual(path, headline, caption, index, total, footage=False, width=W, height=H):
+    """Draw one beat's HUD/card, at the render's target resolution.
+
+    The layout is drawn at the classic 1080x1920 canvas and resized to
+    the target at the end: the same layout works for a 720p source or a
+    2160x3840 source without re-laying-out every coordinate. The vertical
+    gradient is built as a 1x256 strip and resized (the old per-pixel loop
+    touched 2M pixels at 1080p and would touch 8.3M at 4K).
+    """
     accent = [(0, 225, 255), (255, 65, 170), (255, 190, 45), (115, 255, 145)][(index - 1) % 4]
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0) if footage else (7, 10, 28, 255))
     d = ImageDraw.Draw(img)
 
     if not footage:
-        base = Image.new("RGB", (W, H))
-        px = base.load()
         top, bottom = (5, 10, 32), (34, 8, 58)
-        for y in range(H):
-            t = y / max(1, H - 1)
+        strip = Image.new("RGB", (1, 256))
+        spx = strip.load()
+        for y in range(256):
+            t = y / 255
             pulse = int(8 * (1 + math.sin(t * 9 + index)))
-            color = tuple(min(255, int(top[c] * (1-t) + bottom[c] * t + (pulse if c == 2 else pulse // 4))) for c in range(3))
-            for x in range(W):
-                px[x, y] = color
+            spx[0, y] = tuple(min(255, int(top[c] * (1-t) + bottom[c] * t + (pulse if c == 2 else pulse // 4))) for c in range(3))
+        base = strip.resize((W, H), Image.BICUBIC)
         glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         gd = ImageDraw.Draw(glow)
         gd.ellipse((-330, 170 + index * 9, 650, 1180), fill=(*accent, 62))
@@ -159,18 +180,20 @@ def _make_visual(path, headline, caption, index, total, footage=False):
         d.text((88, 1680), "PIXELVICE  •  ORIGINAL GAMING COMMENTARY", font=_font(25), fill=(218, 230, 245, 255))
     else:
         # Transparent editorial HUD over permission-approved gameplay.
+        # ULTRA MAX: headline + progress bar only. The narration captions
+        # are word-by-word kinetic captions burned in by drawtext (timed
+        # from Whisper word timestamps); a second caption box here would
+        # double up and clutter the frame.
         d.rounded_rectangle((42, 110, 1038, 330), radius=34, fill=(5, 8, 20, 190), outline=(*accent, 230), width=4)
         d.text((78, 137), f"PIXELVICE  /  {index:02d}", font=_font(26), fill=(*accent, 255))
         headline_font = _font(HUD_HEADLINE_SIZE)
         for j, line in enumerate(_fit_lines(d, headline.upper(), headline_font, 900, 2)):
             d.text((78, 177 + j * 70), line, font=headline_font, fill=(255, 255, 255, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
-        d.rounded_rectangle((44, 1480, 1036, 1785), radius=32, fill=(4, 7, 18, 205), outline=(*accent, 190), width=3)
-        caption_font = _font(HUD_CAPTION_SIZE)
-        for j, line in enumerate(_fit_lines(d, caption, caption_font, 890, 3)):
-            d.text((82, 1530 + j * 70), line, font=caption_font, fill=(245, 248, 255, 255), stroke_width=3, stroke_fill=(0, 0, 0, 255))
         d.rounded_rectangle((82, 1730, 998, 1745), radius=8, fill=(70, 75, 95, 220))
         d.rounded_rectangle((82, 1730, 82 + int(916 * index / total), 1745), radius=8, fill=(*accent, 255))
 
+    if (width, height) != (W, H):
+        img = img.resize((int(width), int(height)), Image.LANCZOS)
     img.save(path)
 
 
@@ -227,11 +250,48 @@ def _make_original_audio_bed(path, duration, scene_count=BEAT_COUNT):
 
 def probe_video_source(path):
     result = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
          "-show_entries", "format=duration", "-of", "json", str(path)],
         check=True, capture_output=True, text=True
     )
     return json.loads(result.stdout)
+
+
+def native_render_resolution(media_info, max_width=1080, max_height=1920):
+    """Render resolution from the source's native resolution.
+
+    ULTRA MAX profile: render at 1080x1920, 60 fps — but never upscale
+    above the source. A 4K source downscales to 1080 (stays sharp); a
+    720p source renders at its native size (e.g. 720x1280). Vertical
+    sources keep their size (capped at 1080x1920); horizontal sources are
+    cropped to vertical at the source height. Dimensions are even
+    (x264 requires it). Returns (width, height).
+    """
+    video = next(
+        (row for row in (media_info.get("streams", []) or [])
+         if row.get("codec_type") == "video"),
+        None,
+    )
+    if not video:
+        return (W, H)
+    try:
+        source_w = int(video.get("width") or 0)
+        source_h = int(video.get("height") or 0)
+    except (TypeError, ValueError):
+        return (W, H)
+    if source_w <= 0 or source_h <= 0:
+        return (W, H)
+    if source_h >= source_w:
+        # Vertical: keep native size, capped at max_width x max_height.
+        scale = min(1.0, max_width / source_w, max_height / source_h)
+        target_h = int(source_h * scale) // 2 * 2
+        target_w = int(source_w * scale) // 2 * 2
+    else:
+        # Horizontal: crop to vertical at the source height (capped at
+        # max_height); the width follows the 9:16 frame.
+        target_h = min(source_h, max_height) // 2 * 2
+        target_w = int(target_h * 9 / 16) // 2 * 2
+    return (max(2, target_w), max(2, target_h))
 
 
 def validate_gameplay_source(clip, media_info=None):
@@ -255,15 +315,369 @@ def validate_gameplay_source(clip, media_info=None):
     return duration
 
 
-def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root, narration_script=None):
+# Cinematic transitions (ULTRA MAX profile): cross-dissolve length.
+TRANSITION_SECONDS = 0.25
+# Speed ramp: the moment-peak beat plays at 2/3 speed (setpts 1.5x).
+SLOWMO_FACTOR = 1.5
+
+
+def _caption_font():
+    """Bold font for the word-by-word captions (runner has DejaVu)."""
+    for path in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                 "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"):
+        if Path(path).exists():
+            return path
+    raise RuntimeError("No bold font found for word captions.")
+
+
+def _drawtext_escape(text):
+    """Escape drawtext text (colons, percent, backslash).
+
+    A straight apostrophe (') must NOT be escaped as \\' — ffmpeg's
+    filtergraph parser misreads it and the quoting of the NEXT option
+    breaks, so the whole 131-filter caption chain dies with
+    "No such filter: '16.450'" (9 Dec 2026 e2e). The apostrophe is
+    instead swapped for the typographic one (U+2019), which renders
+    identically on screen and needs no escaping.
+    """
+    return (str(text).replace("\\", "\\\\").replace("'", "\u2019")
+            .replace(":", "\\:").replace("%", "\\%"))
+
+
+def word_caption_filters(word_timings, width, height):
+    """drawtext filters for word-by-word kinetic captions.
+
+    One filter per word, enabled only while the word is spoken (held
+    briefly into the gap so the caption never flickers). The current word
+    is big, white, boxed — the MrBeast-style kinetic caption.
+    """
+    if not word_timings:
+        return ""
+    font = _caption_font()
+    fontsize = max(40, int(height * 0.055))
+    y = int(height * 0.80)
+    parts = []
+    for index, word in enumerate(word_timings):
+        start = float(word["start"])
+        end = float(word["end"])
+        if index + 1 < len(word_timings):
+            end = min(float(word_timings[index + 1]["start"]), end + 0.35)
+        if end <= start:
+            end = start + 0.1
+        text = _drawtext_escape(word["word"])
+        parts.append(
+            f"drawtext=fontfile={font}:text='{text}':fontsize={fontsize}:"
+            f"fontcolor=white:borderw=3:bordercolor=black:"
+            f"box=1:boxcolor=black@0.55:boxborderw=24:"
+            f"x=(w-text_w)/2:y={y}:enable='between(t,{start:.3f},{end:.3f})'"
+        )
+    return ",".join(parts)
+
+
+def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root, narration_script=None,
+                       target_duration=None, target_width=None, target_height=None,
+                       word_timings=None):
+    """Render the 32-beat Short.
+
+    ULTRA MAX profile (9 Dec 2026): 60 s, 1080x1920, 60 fps.
+    - Duration: when ``target_duration`` is given (the daily main path),
+      the video is exactly that long — the moment window's length (25-60s).
+      Otherwise the legacy rule (narration length clamped to 45-60s).
+    - No loop: the 28 footage beats consume the gameplay window in
+      contiguous, non-overlapping slices, in timeline order. The render
+      fails instead of looping the same frames to fill time: the distinct
+      footage must cover 28/32 of the duration.
+    - Resolution: the render follows the source's native resolution
+      (``target_width``/``target_height``, capped at 1080x1920), never an
+      upscale above the source.
+    - Transitions: consecutive beats cross-dissolve (xfade, 0.25 s,
+      adaptive when the window is short) instead of hard cuts.
+    - Speed ramp: the beat holding the moment peak plays at 2/3 speed
+      with minterpolate smoothing.
+    - Word captions: ``word_timings`` (Whisper word timestamps of the
+      narration) are burned in as kinetic word-by-word captions.
+    """
     Path(temp_root).mkdir(parents=True, exist_ok=True)
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    # 32 editorial beats: a visual change about every 1.4 seconds.
-    # With approved footage available, 28 of 32 beats use real gameplay.
+    width = int(target_width) if target_width else W
+    height = int(target_height) if target_height else H
+    beats = build_beats(topic)
+    duration_probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
+        check=True, capture_output=True, text=True
+    )
+    narration_seconds = float(duration_probe.stdout.strip())
+    if target_duration is not None:
+        duration = float(target_duration)
+        if not 15.0 <= duration <= 60.0:
+            raise ValueError(f"Render target duration {duration}s is outside 15-60s.")
+    else:
+        duration = min(60.0, max(45.0, narration_seconds))
+    source_media_info = {id(clip): probe_video_source(clip["path"]) for clip in gameplay_clips}
+    source_durations = {id(clip): validate_gameplay_source(clip, source_media_info[id(clip)]) for clip in gameplay_clips}
+    footage_beats = sum(1 for i in range(1, len(beats) + 1) if uses_gameplay(i, len(beats), bool(gameplay_clips)))
+    distinct_window = sum(float(c["end_seconds"]) - float(c["start_seconds"]) for c in gameplay_clips)
+    # Cinematic transitions: beats cross-dissolve, so each segment is a
+    # little longer than the visible step (segment = step + transition).
+    # The transition shrinks when the window is short, so the no-loop
+    # rule still holds: 28 footage beats must fit inside the window.
+    # With a 60s window the full 0.25s dissolve fits; with a 25s window
+    # it drops to ~0.11s; below 0.05s the edit uses hard cuts.
+    transition = 0.0
+    if gameplay_clips and distinct_window > 0 and footage_beats > 0:
+        max_transition = (distinct_window * len(beats) / footage_beats - duration) / max(1, len(beats) - 1)
+        transition = min(TRANSITION_SECONDS, max(0.0, max_transition))
+        if transition < 0.05:
+            transition = 0.0
+        transition = round(transition, 2)
+    scene_duration = scene_duration_for(
+        duration + (len(beats) - 1) * transition, len(beats))
+    # No-loop gate: the distinct gameplay window must cover every footage
+    # beat exactly once. 28 of 32 beats show footage, so the window must
+    # be at least 28 * scene_duration; otherwise fail loudly instead of
+    # looping the same frames (the 9 Dec 2026 bug: a 15s clip stretched
+    # to 50s by replaying the same frames).
+    if gameplay_clips and distinct_window + 0.10 < footage_beats * scene_duration:
+        raise RuntimeError(
+            f"Not enough distinct footage to fill {duration:.1f}s without looping: "
+            f"window is {distinct_window:.1f}s but {footage_beats} footage beats need "
+            f"{footage_beats * scene_duration:.1f}s. Pick a longer moment or a shorter Short."
+        )
+    # Contiguous cursor: footage beats consume the window in order, each
+    # slice exactly as long as requested, never revisiting a source second.
+    footage_cursor = {"clip": 0, "offset": 0.0}
+
+    def _next_footage_slice(length):
+        while footage_cursor["clip"] < len(gameplay_clips):
+            clip = gameplay_clips[footage_cursor["clip"]]
+            window_start = float(clip["start_seconds"]) + footage_cursor["offset"]
+            window_end = float(clip["end_seconds"])
+            if window_end - window_start >= length - 0.01:
+                footage_cursor["offset"] += length
+                return clip, window_start, window_start + length
+            footage_cursor["clip"] += 1
+            footage_cursor["offset"] = 0.0
+        raise RuntimeError("Ran out of distinct footage while laying out the edit.")
+    # Speed ramp: the footage beat nearest the middle (the moment peak,
+    # which the clip window is centred on) plays at 2/3 speed.
+    footage_indices = [i for i in range(1, len(beats) + 1)
+                       if uses_gameplay(i, len(beats), bool(gameplay_clips))]
+    slowmo_beat = None
+    if footage_indices:
+        middle = (len(beats) + 1) / 2
+        slowmo_beat = min(footage_indices, key=lambda i: abs(i - middle))
+    segment_paths = []
+    timeline = []
+
+    for index, (headline, caption) in enumerate(beats, 1):
+        use_footage = uses_gameplay(index, len(beats), bool(gameplay_clips))
+        visual = Path(temp_root) / f"beat_{index:02d}.png"
+        _make_visual(visual, headline, caption, index, len(beats), footage=use_footage,
+                     width=width, height=height)
+        segment = Path(temp_root) / f"segment_{index:02d}.mp4"
+        frames = max(1, round(scene_duration * FPS))
+        source_seek = None
+        source_duration = None
+        clip = None
+        if use_footage:
+            # Contiguous, non-overlapping slice: the next seconds of the
+            # window, in timeline order. Each source second is shown
+            # exactly once — no interpolation, no tpad clone, no replay.
+            # The moment-peak beat is a speed ramp: it consumes fewer
+            # source seconds and plays them at 2/3 speed with minterpolate
+            # smoothing (setpts + minterpolate).
+            is_slowmo = (index == slowmo_beat)
+            slice_seconds = scene_duration / SLOWMO_FACTOR if is_slowmo else scene_duration
+            clip, source_seek, source_end = _next_footage_slice(slice_seconds)
+            if clip["end_seconds"] > source_durations[id(clip)] + 0.10:
+                raise ValueError("Approved clip timecodes exceed the source media duration.")
+            source_duration = slice_seconds
+            has_source_audio = any(
+                stream.get("codec_type") == "audio"
+                for stream in source_media_info[id(clip)].get("streams", [])
+            )
+            cmd = [
+                "ffmpeg", "-y", "-ss", f"{source_seek:.3f}", "-t", f"{source_duration:.3f}",
+                "-i", str(clip["path"]),
+                "-loop", "1", "-framerate", str(FPS), "-i", str(visual),
+            ]
+            if not has_source_audio:
+                cmd += ["-f", "lavfi", "-t", f"{scene_duration:.3f}", "-i",
+                        "anullsrc=channel_layout=stereo:sample_rate=48000"]
+                audio_filter = (
+                    f"[2:a]atrim=duration={scene_duration:.3f},"
+                    "asetpts=PTS-STARTPTS[seg_audio];"
+                )
+            else:
+                tempo = f"atempo={1 / SLOWMO_FACTOR:.4f}," if is_slowmo else ""
+                audio_filter = (
+                    f"[0:a]atrim=duration={source_duration:.3f},asetpts=PTS-STARTPTS,"
+                    f"{tempo}aresample=48000,aformat=channel_layouts=stereo,volume=0.35,"
+                    f"apad=whole_dur={scene_duration:.3f}[seg_audio];"
+                )
+            cmd += [
+                "-t", f"{scene_duration:.3f}",
+                "-filter_complex",
+                f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps={FPS},"
+                + (f"setpts={SLOWMO_FACTOR}*PTS,minterpolate=fps={FPS}:mi_mode=mci:me_mode=bidir:vsbmc=1,"
+                   if is_slowmo else "")
+                + f"{_zoompan_filter(index, width, height, frames=frames)},"
+                "eq=contrast=1.12:saturation=1.28:gamma=0.98,unsharp=5:5:0.55,vignette=PI/6,setsar=1[base];"
+                "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
+                "[base][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
+                + audio_filter.rstrip(";"),
+                "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS), "-t", f"{scene_duration:.3f}",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
+            ]
+        else:
+            cmd = [
+                "ffmpeg", "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(visual),
+                "-f", "lavfi", "-t", f"{scene_duration:.3f}", "-i",
+                "anullsrc=channel_layout=stereo:sample_rate=48000",
+                "-t", f"{scene_duration:.3f}", "-filter_complex",
+                f"[0:v]scale={int(width * 1.1) // 2 * 2}:{int(height * 1.1) // 2 * 2},{_zoompan_filter(index, width, height, frames=frames)},"
+                "eq=contrast=1.14:saturation=1.36:gamma=0.98,unsharp=5:5:0.6,vignette=PI/6,setsar=1,format=yuv420p[v];"
+                f"[1:a]atrim=duration={scene_duration:.3f},asetpts=PTS-STARTPTS[seg_audio]",
+                "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
+            ]
+        try:
+            _run(cmd)
+        except subprocess.CalledProcessError:
+            if use_footage and is_slowmo and any(
+                    "minterpolate" in str(part) for part in cmd):
+                # Smooth slow motion is a nicety, not a blocker: fall back
+                # to plain setpts slow motion (duplicated frames) and keep
+                # the beat's duration exact.
+                print("Slow-motion interpolation failed; retrying with plain setpts.")
+                cmd = [part.replace(
+                    f",minterpolate=fps={FPS}:mi_mode=mci:me_mode=bidir:vsbmc=1", "")
+                    if isinstance(part, str) else part for part in cmd]
+                _run(cmd)
+            else:
+                raise
+        segment_paths.append(segment)
+        scene_start = round((index - 1) * (scene_duration - transition), 3)
+        timeline.append({
+            "scene": index,
+            "start_seconds": scene_start,
+            "end_seconds": round(scene_start + scene_duration, 3),
+            "duration_seconds": round(scene_duration, 3),
+            "transition_seconds": round(transition, 3),
+            "slow_motion": bool(use_footage and is_slowmo),
+            "headline": headline,
+            "caption": caption,
+            "visual_type": "authorized_gameplay_with_hud" if use_footage else "original_motion_graphic",
+            "source_file": Path(clip["path"]).name if clip else None,
+            "creator_name": clip.get("creator_name", "") if clip else None,
+            "agreement_reference": clip.get("agreement_reference", "") if clip else None,
+            "source_in_seconds": round(source_seek, 3) if source_seek is not None else None,
+            "source_out_seconds": round(source_seek + source_duration, 3) if source_seek is not None and source_duration is not None else None,
+            "motion": motion_preset_for_scene(index),
+            "hook": index == 1,
+            "caption_animation": (
+                "hook_slam_in" if index == 1
+                else "fade_and_slide_in_180ms" if use_footage
+                else "camera_motion_with_kinetic_card"
+            ),
+            "fps": FPS,
+            "resolution": f"{width}x{height}",
+        })
+
+    assembled_seconds = round(
+        len(timeline) * scene_duration - (len(timeline) - 1) * transition, 3)
+    timeline_path = Path(temp_root) / "edit_timeline.json"
+    timeline_path.write_text(json.dumps({
+        "format": "pixelvice_edit_timeline_v1",
+        "duration_seconds": assembled_seconds,
+        "scene_count": len(timeline),
+        "scene_change_interval_seconds": round(scene_duration - transition, 3),
+        "transition_seconds": round(transition, 3),
+        "gameplay_scene_count": sum(1 for row in timeline if row["source_file"]),
+        "scenes": timeline,
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    assembled_video = Path(temp_root) / "assembled_video.mp4"
+    if transition > 0:
+        # Cinematic transitions: cross-dissolve every cut (xfade video +
+        # acrossfade audio, chained). Offsets step by the visible scene
+        # length (segment minus transition) so the total stays on target.
+        inputs = []
+        for segment in segment_paths:
+            inputs += ["-i", str(segment)]
+        video_chain = []
+        audio_chain = []
+        video_label, audio_label = "0:v", "0:a"
+        for step in range(1, len(segment_paths)):
+            offset = round(step * (scene_duration - transition), 3)
+            video_chain.append(
+                f"[{video_label}][{step}:v]xfade=transition=fade:"
+                f"duration={transition:.3f}:offset={offset:.3f}[xv{step}]")
+            audio_chain.append(
+                f"[{audio_label}][{step}:a]acrossfade=d={transition:.3f}:"
+                f"c1=tri:c2=tri[xa{step}]")
+            video_label, audio_label = f"xv{step}", f"xa{step}"
+        _run(["ffmpeg", "-y"] + inputs + [
+            "-filter_complex", ";".join(video_chain + audio_chain),
+            "-map", f"[{video_label}]", "-map", f"[{audio_label}]",
+            "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+            "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+            str(assembled_video)])
+    else:
+        concat_list = Path(temp_root) / "concat.txt"
+        concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in segment_paths), encoding="utf-8")
+        _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(assembled_video)])
+
+    # Word-by-word kinetic captions (ULTRA MAX): the current word, big and
+    # boxed, timed from the Whisper word timestamps of the narration.
+    captioned_video = assembled_video
+    caption_filters = word_caption_filters(word_timings, width, height) if word_timings else ""
+    if caption_filters:
+        captioned_video = Path(temp_root) / "captioned_video.mp4"
+        _run(["ffmpeg", "-y", "-i", str(assembled_video),
+              "-vf", caption_filters,
+              "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+              "-c:a", "copy", str(captioned_video)])
+
+    bed = Path(temp_root) / "original_sfx_bed.wav"
+    _make_original_audio_bed(bed, duration)
+    _run([
+        "ffmpeg", "-y", "-i", str(captioned_video), "-i", str(audio_path), "-i", str(bed),
+        "-filter_complex",
+        "[0:a]volume=0.30,highpass=f=65[game_raw];"
+        f"[1:a]highpass=f=75,acompressor=threshold=-19dB:ratio=2.8:attack=12:release=150,"
+        f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur={duration:.3f},asplit=3[voice][voicekey_game][voicekey_fx];"
+        f"[2:a]volume=0.42,afade=t=in:st=0:d=0.8,afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fxraw];"
+        "[game_raw][voicekey_game]sidechaincompress=threshold=0.035:ratio=6:attack=20:release=300[duckedgame];"
+        "[fxraw][voicekey_fx]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
+        "[voice][duckedgame][duckedfx]amix=inputs=3:duration=longest:dropout_transition=2,alimiter=limit=0.94[a]",
+        "-map", "0:v", "-map", "[a]", "-t", f"{duration:.3f}",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        # The loudnorm filter upsamples the voice to 192 kHz internally,
+        # so without these the mix came out 96 kHz mono (AAC-LC caps at
+        # 96 kHz; amix takes the first input's mono layout). Force the
+        # YouTube-standard 48 kHz stereo at encode time.
+        "-ar", "48000", "-ac", "2",
+        "-movflags", "+faststart", str(output_path)
+    ])
+    return duration
+
+
+def build_beats(topic):
+    """32 editorial beats: a visual change about every 1.4 seconds.
+
+    With approved footage available, 28 of 32 beats use real gameplay.
+    The last beat is the loop-back: it shows the hook title again, so the
+    video ends where it began and a re-watch feels like a continuation
+    (viral-max) — no footage is repeated, only the headline echoes.
+    """
     title = topic["title"].strip()
     angle = topic.get("angle", topic.get("setup", "A live gaming moment with an unexpected turn.")).strip()
     game = topic.get("game", "Gaming").strip()
     moment_type = topic.get("moment_type", "gaming_moment").replace("_", " ").upper()
+
     if topic.get("auto_detected_candidate"):
         streamer = topic.get("creator_name", "THE STREAMER").strip().upper()
         setup = topic.get("setup", "Here's the context behind the live moment.").strip()
@@ -301,7 +715,10 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             ("PIXELVICE", "Live gaming moments, with context."),
             ("MORE STREAM MOMENTS", "Fresh highlights from authorized live feeds."),
             ("FOLLOW PIXELVICE", "More gaming moments and fast edits."),
-            ("SEE YOU NEXT TIME", "More live moments. More context.")
+            # Loop-back (viral-max): the final card shows the hook title
+            # again, so the video ends where it began and a re-watch
+            # feels like a continuation — no footage is repeated.
+            ("WATCH IT AGAIN", title),
         ]
     elif topic.get("moment_type") or topic.get("creator_name"):
         streamer = topic.get("creator_name", "THE STREAMER").strip().upper()
@@ -340,7 +757,10 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             ("PIXELVICE BREAKDOWN", "International gaming moments, explained."),
             ("MORE MOMENTS", f"Funny, surprising, skilled, and serious moments from {game} and beyond."),
             ("FOLLOW PIXELVICE", "Fresh international gaming stories and sharp edits."),
-            ("SEE YOU NEXT TIME", "More moments. More context. No filler."),
+            # Loop-back (viral-max): the final card shows the hook title
+            # again, so the video ends where it began and a re-watch
+            # feels like a continuation — no footage is repeated.
+            ("WATCH IT AGAIN", title),
         ]
     else:
         beats = [
@@ -377,153 +797,4 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             ("PIXELVICE", "Fast edits. Clear commentary. Daily GTA."),
             ("SEE YOU NEXT TIME", "Follow for the next breakdown."),
         ]
-
-    narration_captions = split_narration_captions(narration_script, len(beats))
-    if narration_captions:
-        beats = [(headline, narration_captions[index]) for index, (headline, _) in enumerate(beats)]
-
-    duration_probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
-        check=True, capture_output=True, text=True
-    )
-    duration = min(60.0, max(45.0, float(duration_probe.stdout.strip())))
-    scene_duration = scene_duration_for(duration, len(beats))
-    source_media_info = {id(clip): probe_video_source(clip["path"]) for clip in gameplay_clips}
-    source_durations = {id(clip): validate_gameplay_source(clip, source_media_info[id(clip)]) for clip in gameplay_clips}
-    segment_paths = []
-    timeline = []
-
-    for index, (headline, caption) in enumerate(beats, 1):
-        use_footage = uses_gameplay(index, len(beats), bool(gameplay_clips))
-        visual = Path(temp_root) / f"beat_{index:02d}.png"
-        _make_visual(visual, headline, caption, index, len(beats), footage=use_footage)
-        segment = Path(temp_root) / f"segment_{index:02d}.mp4"
-        frames = max(1, round(scene_duration * FPS))
-        source_seek = None
-        source_duration = None
-        clip = None
-        if use_footage:
-            # Spread each approved source window across its assigned beats; never seek
-            # to arbitrary offsets or loop footage beyond the editor-approved in/out points.
-            clip_index = ((index // 2) - 1) % len(gameplay_clips)
-            clip = gameplay_clips[clip_index]
-            source_window = clip["end_seconds"] - clip["start_seconds"]
-            if clip["end_seconds"] > source_durations[id(clip)] + 0.10:
-                raise ValueError("Approved clip timecodes exceed the source media duration.")
-            assigned_beats = [
-                beat_no for beat_no in range(1, len(beats) + 1)
-                if uses_gameplay(beat_no, len(beats), True)
-                and ((beat_no // 2) - 1) % len(gameplay_clips) == clip_index
-            ]
-            occurrence = assigned_beats.index(index)
-            available_seek = max(0.0, source_window - scene_duration)
-            source_seek = clip["start_seconds"] + (
-                available_seek * occurrence / max(1, len(assigned_beats) - 1)
-            )
-            source_duration = min(scene_duration, clip["end_seconds"] - source_seek)
-            has_source_audio = any(
-                stream.get("codec_type") == "audio"
-                for stream in source_media_info[id(clip)].get("streams", [])
-            )
-            cmd = [
-                "ffmpeg", "-y", "-ss", f"{source_seek:.3f}", "-t", f"{source_duration:.3f}",
-                "-i", str(clip["path"]),
-                "-loop", "1", "-framerate", str(FPS), "-i", str(visual),
-            ]
-            if not has_source_audio:
-                cmd += ["-f", "lavfi", "-t", f"{scene_duration:.3f}", "-i",
-                        "anullsrc=channel_layout=stereo:sample_rate=48000"]
-                audio_filter = (
-                    f"[2:a]atrim=duration={scene_duration:.3f},"
-                    "asetpts=PTS-STARTPTS[seg_audio];"
-                )
-            else:
-                audio_filter = (
-                    f"[0:a]atrim=duration={source_duration:.3f},asetpts=PTS-STARTPTS,"
-                    "aresample=48000,aformat=channel_layouts=stereo,volume=0.35,"
-                    f"apad=whole_dur={scene_duration:.3f}[seg_audio];"
-                )
-            cmd += [
-                "-t", f"{scene_duration:.3f}",
-                "-filter_complex",
-                f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps={FPS},"
-                f"tpad=stop_mode=clone:stop_duration={max(0.0, scene_duration-source_duration):.3f},"
-                f"{_zoompan_filter(index)},"
-                "eq=contrast=1.12:saturation=1.28:gamma=0.98,unsharp=5:5:0.55,setsar=1[base];"
-                "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
-                "[base][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
-                + audio_filter.rstrip(";"),
-                "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS), "-t", f"{scene_duration:.3f}",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
-            ]
-        else:
-            cmd = [
-                "ffmpeg", "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(visual),
-                "-f", "lavfi", "-t", f"{scene_duration:.3f}", "-i",
-                "anullsrc=channel_layout=stereo:sample_rate=48000",
-                "-t", f"{scene_duration:.3f}", "-filter_complex",
-                f"[0:v]scale=1188:2112,{_zoompan_filter(index)},"
-                "eq=contrast=1.14:saturation=1.36:gamma=0.98,unsharp=5:5:0.6,setsar=1,format=yuv420p[v];"
-                f"[1:a]atrim=duration={scene_duration:.3f},asetpts=PTS-STARTPTS[seg_audio]",
-                "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS),
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
-            ]
-        _run(cmd)
-        segment_paths.append(segment)
-        timeline.append({
-            "scene": index,
-            "start_seconds": round((index - 1) * scene_duration, 3),
-            "end_seconds": round(index * scene_duration, 3),
-            "duration_seconds": round(scene_duration, 3),
-            "headline": headline,
-            "caption": caption,
-            "visual_type": "authorized_gameplay_with_hud" if use_footage else "original_motion_graphic",
-            "source_file": Path(clip["path"]).name if clip else None,
-            "creator_name": clip.get("creator_name", "") if clip else None,
-            "agreement_reference": clip.get("agreement_reference", "") if clip else None,
-            "source_in_seconds": round(source_seek, 3) if source_seek is not None else None,
-            "source_out_seconds": round(source_seek + source_duration, 3) if source_seek is not None and source_duration is not None else None,
-            "motion": motion_preset_for_scene(index),
-            "hook": index == 1,
-            "caption_animation": (
-                "hook_slam_in" if index == 1
-                else "fade_and_slide_in_180ms" if use_footage
-                else "camera_motion_with_kinetic_card"
-            ),
-            "fps": FPS,
-            "resolution": f"{W}x{H}",
-        })
-
-    timeline_path = Path(temp_root) / "edit_timeline.json"
-    timeline_path.write_text(json.dumps({
-        "format": "pixelvice_edit_timeline_v1",
-        "duration_seconds": round(duration, 3),
-        "scene_count": len(timeline),
-        "scene_change_interval_seconds": round(scene_duration, 3),
-        "gameplay_scene_count": sum(1 for row in timeline if row["source_file"]),
-        "scenes": timeline,
-    }, indent=2, ensure_ascii=False), encoding="utf-8")
-
-    concat_list = Path(temp_root) / "concat.txt"
-    concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in segment_paths), encoding="utf-8")
-    assembled_video = Path(temp_root) / "assembled_video.mp4"
-    _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(assembled_video)])
-
-    bed = Path(temp_root) / "original_sfx_bed.wav"
-    _make_original_audio_bed(bed, duration)
-    _run([
-        "ffmpeg", "-y", "-i", str(assembled_video), "-i", str(audio_path), "-i", str(bed),
-        "-filter_complex",
-        "[0:a]volume=0.30,highpass=f=65[game_raw];"
-        f"[1:a]highpass=f=75,acompressor=threshold=-19dB:ratio=2.8:attack=12:release=150,"
-        f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur={duration:.3f},asplit=3[voice][voicekey_game][voicekey_fx];"
-        f"[2:a]volume=0.42,afade=t=in:st=0:d=0.8,afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fxraw];"
-        "[game_raw][voicekey_game]sidechaincompress=threshold=0.035:ratio=6:attack=20:release=300[duckedgame];"
-        "[fxraw][voicekey_fx]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
-        "[voice][duckedgame][duckedfx]amix=inputs=3:duration=longest:dropout_transition=2,alimiter=limit=0.94[a]",
-        "-map", "0:v", "-map", "[a]", "-t", f"{duration:.3f}",
-        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output_path)
-    ])
-    return duration
+    return beats

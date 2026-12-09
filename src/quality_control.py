@@ -23,10 +23,12 @@ from pathlib import Path
 
 EXPECTED_WIDTH = 1080
 EXPECTED_HEIGHT = 1920
-EXPECTED_FPS = 25.0
+EXPECTED_FPS = 60.0  # ULTRA MAX profile: 60 fps output.
 FPS_TOLERANCE = 0.25
 DEFAULT_DURATION_RANGE = (44.0, 61.0)
 MIN_AUDIO_SAMPLE_RATE = 22050
+EXPECTED_AUDIO_SAMPLE_RATE = 48000
+EXPECTED_AUDIO_CHANNELS = 2
 AUDIO_COVERAGE_TOLERANCE_S = 1.0
 
 # A frame counts as black when at least this fraction of its pixels are
@@ -76,13 +78,19 @@ def probe_media_info(path):
         raise RuntimeError(f"ffprobe returned invalid JSON for {path}.") from exc
 
 
-def check_media_info(media_info, expected_duration_range=DEFAULT_DURATION_RANGE):
+def check_media_info(media_info, expected_duration_range=DEFAULT_DURATION_RANGE,
+                     expected_resolution=(EXPECTED_WIDTH, EXPECTED_HEIGHT)):
     """Structural checks on a parsed ffprobe dict (no file access).
 
     Mirrors ``src.pipeline.validate_render_media``. Returns
     ``(reasons, details)``: every failed check appends a human-readable
     reason, all checks run even after failures, and ``details`` carries
     the measured values (duration, fps, sample_rate, channels, ...).
+
+    Ultra-max: the expected resolution/duration follow the render's
+    target (native source resolution, 25-40s moment window) instead of
+    always assuming 1080x1920 / 44-61s. Defaults preserve the old
+    behaviour for legacy callers.
     """
     low, high = expected_duration_range
     reasons = []
@@ -120,9 +128,9 @@ def check_media_info(media_info, expected_duration_range=DEFAULT_DURATION_RANGE)
         reasons.append("No video stream found in the MP4.")
     if audio is None:
         reasons.append("No audio stream found in the MP4.")
-    if video is not None and (width, height) != (EXPECTED_WIDTH, EXPECTED_HEIGHT):
+    if video is not None and (width, height) != tuple(expected_resolution):
         reasons.append(
-            f"Output must be {EXPECTED_WIDTH}x{EXPECTED_HEIGHT} vertical, "
+            f"Output must be {expected_resolution[0]}x{expected_resolution[1]} vertical, "
             f"got {width}x{height}."
         )
     if video is not None and abs(fps - EXPECTED_FPS) > FPS_TOLERANCE:
@@ -134,6 +142,15 @@ def check_media_info(media_info, expected_duration_range=DEFAULT_DURATION_RANGE)
     if audio is not None and (sample_rate < MIN_AUDIO_SAMPLE_RATE or channels < 1):
         reasons.append(
             "Audio stream sample rate or channel count is invalid "
+            f"(sample_rate={sample_rate}, channels={channels})."
+        )
+    # The final mix must be the YouTube-standard 48 kHz stereo. A 96 kHz
+    # mono output (loudnorm's 192 kHz upsample leaking through amix) is a
+    # render bug, not a valid Short — fail it here instead of uploading it.
+    if audio is not None and (sample_rate != EXPECTED_AUDIO_SAMPLE_RATE
+                              or channels != EXPECTED_AUDIO_CHANNELS):
+        reasons.append(
+            "Audio must be 48 kHz stereo "
             f"(sample_rate={sample_rate}, channels={channels})."
         )
     if audio is not None and audio_duration is not None:
@@ -215,7 +232,8 @@ def _check_silence(path, audio_duration, details, reasons):
         )
 
 
-def check_final_mp4(path, expected_duration_range=DEFAULT_DURATION_RANGE):
+def check_final_mp4(path, expected_duration_range=DEFAULT_DURATION_RANGE,
+                    expected_resolution=(EXPECTED_WIDTH, EXPECTED_HEIGHT)):
     """Full QC gate for a rendered MP4.
 
     Returns ``{"passed": bool, "reasons": [str, ...], "details": {...}}``.
@@ -234,7 +252,11 @@ def check_final_mp4(path, expected_duration_range=DEFAULT_DURATION_RANGE):
     except (OSError, RuntimeError) as exc:
         return {"passed": False, "reasons": [str(exc)], "details": {}}
 
-    reasons, details = check_media_info(media_info, expected_duration_range)
+    reasons, details = check_media_info(
+        media_info,
+        expected_duration_range=expected_duration_range,
+        expected_resolution=expected_resolution,
+    )
     if details["video_stream"]:
         _check_black_frames(path, details["duration"], details, reasons)
     if details["audio_stream"]:
