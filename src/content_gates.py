@@ -58,7 +58,7 @@ MIN_SOURCE_SECONDS = 25
 # footage (minimum 25 s); a shorter source renders at its full window
 # length, never looped to fill 60 s.
 MIN_MOMENT_SECONDS = 25
-MAX_MOMENT_SECONDS = 60
+MAX_MOMENT_SECONDS = 180
 DEFAULT_MOMENT_SECONDS = 60
 
 

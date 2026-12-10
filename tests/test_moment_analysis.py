@@ -1,7 +1,46 @@
 import unittest
 
-from src.analyze_authorized_clips import rank_review_windows
+from src.analyze_authorized_clips import natural_moment_window, rank_review_windows
 from src.funny_moment_ai import score_window
+
+
+def _energy_windows(starts, hot_starts, hot_dbfs=-10.0, cold_dbfs=-30.0):
+    return [
+        {"start_seconds": float(s), "end_seconds": float(s + 2),
+         "audio_energy_dbfs": hot_dbfs if s in hot_starts else cold_dbfs}
+        for s in starts
+    ]
+
+
+class NaturalMomentWindowTests(unittest.TestCase):
+    def test_window_follows_the_funny_part_not_a_fixed_60s(self):
+        # Krishna, 10 Dec 2026: no fixed 60 s rule — the Short follows
+        # the funny part's natural length (up to 3 min).
+        windows = _energy_windows(range(0, 69), set(range(30, 39)))
+        peak = {"start_seconds": 34.0, "end_seconds": 36.0}
+        start, end = natural_moment_window(windows, [], peak)
+        # Hot region is 30-40 s (10 s); the 25 s minimum expands it
+        # around the peak centre (35 s).
+        self.assertEqual((start, end), (22.5, 47.5))
+        self.assertEqual(end - start, 25.0)
+
+    def test_longer_funny_part_keeps_its_natural_length(self):
+        windows = _energy_windows(range(0, 69), set(range(30, 69)))
+        peak = {"start_seconds": 40.0, "end_seconds": 42.0}
+        start, end = natural_moment_window(windows, [], peak)
+        self.assertEqual((start, end), (30.0, 70.0))
+        self.assertEqual(end - start, 40.0)
+
+    def test_window_never_exceeds_three_minutes(self):
+        windows = _energy_windows(range(0, 200), set(range(0, 200)))
+        peak = {"start_seconds": 100.0, "end_seconds": 102.0}
+        start, end = natural_moment_window(windows, [], peak)
+        self.assertEqual(end - start, 180.0)
+        self.assertEqual((start, end), (11.0, 191.0))
+
+    def test_no_windows_returns_none(self):
+        self.assertIsNone(natural_moment_window(
+            [], [], {"start_seconds": 0.0, "end_seconds": 2.0}))
 
 
 class MomentAnalysisTests(unittest.TestCase):

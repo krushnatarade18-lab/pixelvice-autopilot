@@ -551,7 +551,6 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     width = int(target_width) if target_width else W
     height = int(target_height) if target_height else H
-    beats = build_beats(topic)
     duration_probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
         check=True, capture_output=True, text=True
@@ -559,17 +558,20 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     narration_seconds = float(duration_probe.stdout.strip())
     if target_duration is not None:
         duration = float(target_duration)
-        if not 15.0 <= duration <= 60.0:
-            raise ValueError(f"Render target duration {duration}s is outside 15-60s.")
+        if not 15.0 <= duration <= 180.0:
+            raise ValueError(f"Render target duration {duration}s is outside 15-180s.")
     else:
-        duration = min(60.0, max(45.0, narration_seconds))
+        duration = min(180.0, max(45.0, narration_seconds))
+    # Variable length (Krishna, 10 Dec 2026): the beat count follows the
+    # video length (up to 3 min) so scenes stay ~1.9 s.
+    beats = build_beats(topic, beats_for_duration(duration))
     source_media_info = {id(clip): probe_video_source(clip["path"]) for clip in gameplay_clips}
     source_durations = {id(clip): validate_gameplay_source(clip, source_media_info[id(clip)]) for clip in gameplay_clips}
     distinct_window = sum(float(c["end_seconds"]) - float(c["start_seconds"]) for c in gameplay_clips)
     original_mode, footage_beats, transition, scene_duration = _original_mode_for(
         duration, distinct_window, len(beats), bool(gameplay_clips))
     # No-loop gate: the distinct gameplay window must cover every footage
-    # beat exactly once (all 32 in original mode, 28 with the card split),
+    # beat exactly once (all beats in original mode, 28 with the card split),
     # so the window must be at least footage_beats * scene_duration;
     # otherwise fail loudly instead of looping the same frames (the 9 Dec
     # 2026 bug: a 15s clip stretched to 50s by replaying the same frames).
@@ -809,7 +811,7 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
             "-c:a", "copy", str(captioned_video)])
 
     bed = Path(temp_root) / "original_sfx_bed.wav"
-    _make_original_audio_bed(bed, duration)
+    _make_original_audio_bed(bed, duration, len(beats))
     # Moment peak: the slow-motion beat (the middle footage beat) is where
     # the creator reacts — dip our narration there so their voice comes
     # through (Krishna, 10 Dec 2026).
@@ -832,13 +834,24 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     return duration
 
 
-def build_beats(topic):
-    """32 editorial beats: a visual change about every 1.4 seconds.
+def beats_for_duration(duration):
+    """Beat count for a video length (Krishna, 10 Dec 2026).
 
-    With approved footage available, 28 of 32 beats use real gameplay.
-    The last beat is the loop-back: it shows the hook title again, so the
-    video ends where it began and a re-watch feels like a continuation
-    (viral-max) — no footage is repeated, only the headline echoes.
+    No fixed 60 s rule: the Short follows the funny part's natural
+    length (up to 3 min). Scenes stay ~1.9 s, so longer videos get more
+    beats instead of slower cuts. 60 s → 32 beats, 65 s → 35, 180 s → 96.
+    """
+    return max(BEAT_COUNT, round(float(duration) / (60.0 / BEAT_COUNT)))
+
+
+def build_beats(topic, beat_count=BEAT_COUNT):
+    """Editorial beats: a visual change about every 1.9 seconds.
+
+    With approved footage available, all beats use real gameplay in
+    original mode. The last beat is the payoff — a great ending, never
+    a loop-back echo (Krishna, 10 Dec 2026). When beat_count exceeds
+    the base 32, extra beats cycle the middle beats in before the
+    closer, so the hook and the ending stay in place.
     """
     title = topic["title"].strip()
     angle = topic.get("angle", topic.get("setup", "A live gaming moment with an unexpected turn.")).strip()
@@ -882,9 +895,9 @@ def build_beats(topic):
             ("PIXELVICE", "Live gaming moments, with context."),
             ("MORE STREAM MOMENTS", "Fresh highlights from authorized live feeds."),
             ("FOLLOW PIXELVICE", "More gaming moments and fast edits."),
-            # Loop-back (viral-max): the final card shows the hook title
-            # again, so the video ends where it began and a re-watch
-            # feels like a continuation — no footage is repeated.
+            # Placeholder for the closer: build_beats replaces this
+            # with ("THAT IS THE MOMENT", title) — a great ending, never
+            # a loop-back echo (Krishna, 10 Dec 2026).
             ("WATCH IT AGAIN", title),
         ]
     elif topic.get("moment_type") or topic.get("creator_name"):
@@ -924,9 +937,9 @@ def build_beats(topic):
             ("PIXELVICE BREAKDOWN", "International gaming moments, explained."),
             ("MORE MOMENTS", f"Funny, surprising, skilled, and serious moments from {game} and beyond."),
             ("FOLLOW PIXELVICE", "Fresh international gaming stories and sharp edits."),
-            # Loop-back (viral-max): the final card shows the hook title
-            # again, so the video ends where it began and a re-watch
-            # feels like a continuation — no footage is repeated.
+            # Placeholder for the closer: build_beats replaces this
+            # with ("THAT IS THE MOMENT", title) — a great ending, never
+            # a loop-back echo (Krishna, 10 Dec 2026).
             ("WATCH IT AGAIN", title),
         ]
     else:
@@ -964,4 +977,21 @@ def build_beats(topic):
             ("PIXELVICE", "Fast edits. Clear commentary. Daily GTA."),
             ("SEE YOU NEXT TIME", "Follow for the next breakdown."),
         ]
+    # Variable length (Krishna, 10 Dec 2026): extra beats cycle the
+    # middle beats in before the closer, so the hook and the ending
+    # stay in place and scenes stay ~1.9 s.
+    base = beats
+    if beat_count and beat_count > len(base):
+        middle = base[8:-1] or base[1:-1]
+        extra = []
+        i = 0
+        while len(base) + len(extra) < beat_count:
+            extra.append(middle[i % len(middle)])
+            i += 1
+        beats = base[:-1] + extra + base[-1:]
+    elif beat_count:
+        beats = base[:max(1, beat_count)]
+    # Great ending: the last beat is the payoff, never "WATCH IT AGAIN".
+    if beats and beats[-1][0] == "WATCH IT AGAIN":
+        beats[-1] = ("THAT IS THE MOMENT", title)
     return beats

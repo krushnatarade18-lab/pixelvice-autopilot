@@ -214,12 +214,11 @@ def build_script(topic):
             sentences.append(_sentence(f"Here is why viewers reacted: {why_it_landed}"))
         sentences.append("Watch the gameplay, the setup, and the reaction, and judge the context for yourself.")
         sentences.append("This is commentary and analysis, not just a clip repost.")
-        # Loop-back ending (viral-max): the last line flows into the
-        # opening "Wait for it", so a re-watch feels like a continuation
-        # instead of a restart — the Shorts loop trick, without repeating
-        # any footage (Krishna's no-repeat rule still holds: only the
-        # words echo, never the frames).
-        sentences.append("And here it comes again. Wait for it.")
+        # Great ending (Krishna, 10 Dec 2026): the video must end on the
+        # payoff, not loop back. The old viral-max loop-back line ("And
+        # here it comes again. Wait for it.") made the ending echo the
+        # opening; the Short now closes on the moment itself.
+        sentences.append("That is the moment — the best seconds of the whole stream.")
         sentences.append("What would your reaction have been? Tell us below, and follow Pixelvice for more international gaming moments.")
         clip_seconds = topic.get("clip_duration_seconds")
         if clip_seconds:
@@ -376,8 +375,8 @@ def get_licensed_gameplay_clips():
 
 def validate_edit_timeline(timeline, actual_duration, transition_seconds=0.0):
     scenes = timeline.get("scenes", [])
-    if timeline.get("scene_count") != BEAT_COUNT or len(scenes) != BEAT_COUNT:
-        raise RuntimeError(f"Preflight failed: expected {BEAT_COUNT} timed editorial scenes.")
+    if timeline.get("scene_count") != len(scenes) or len(scenes) < BEAT_COUNT:
+        raise RuntimeError(f"Preflight failed: expected at least {BEAT_COUNT} timed editorial scenes, got {len(scenes)}.")
     previous_end = 0.0
     allowed_motion = {"punch_in_left", "punch_in_right", "punch_out_left", "punch_out_right"}
     for expected_scene, scene in enumerate(scenes, 1):
@@ -626,9 +625,9 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
     if target_resolution is None:
         target_resolution = (1080, 1920)
     if target_duration_seconds is not None:
-        expected_duration_range = (25.0, 60.0)
+        expected_duration_range = (25.0, 180.0)
     else:
-        expected_duration_range = (44.0, 61.0)
+        expected_duration_range = (44.0, 181.0)
     attribution_lines = []
     for clip in gameplay_clips:
         if clip.get("attribution_required"):
@@ -735,7 +734,7 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
         "approval_mode": topic.get("approval_mode", "PENDING_HUMAN_REVIEW"),
         "editor_approved": topic.get("editor_approved") is True,
         "editor_approval_id": topic.get("editor_approval_id", ""),
-        "expected_footage_beats": BEAT_COUNT - 4 if gameplay_clips else 0,
+        "expected_footage_beats": sum(1 for row in scenes if row.get("source_file")) if gameplay_clips else 0,
         "expected_footage_coverage_percent": round(100 * sum(1 for row in scenes if row.get("source_file")) / len(scenes), 1) if gameplay_clips else 0
     }, indent=2), encoding="utf-8")
     (OUT / "script.txt").write_text(script, encoding="utf-8")

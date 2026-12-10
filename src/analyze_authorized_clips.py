@@ -88,6 +88,73 @@ def analyze_clip(entry):
     return rows
 
 
+def natural_moment_window(windows, transcript, peak, min_seconds=25.0, max_seconds=180.0, source_score=None):
+    """Clip window that follows the funny part's natural length (Krishna, 10 Dec 2026).
+
+    No fixed 60 s rule: if the funny part is 65 s, take 65 s; if it is
+    shorter, that is fine too (Shorts run up to 3 min). Starting from the
+    peak window, expand left and right while the neighbouring 2 s window
+    still scores at least half the peak's viral score — the reaction is
+    still going. Clamp the result to [min_seconds, max_seconds] around
+    the peak centre. Returns (start_seconds, end_seconds), rounded, or
+    None when there are no windows to expand from.
+    """
+    if not windows:
+        return None
+    scored = []
+    for window in windows:
+        signals = score_window(
+            window["start_seconds"], window["end_seconds"],
+            window["audio_energy_dbfs"], transcript)
+        viral = viral_score(
+            signals,
+            float(window["end_seconds"]) - float(window["start_seconds"]),
+            source_score=source_score)
+        scored.append({**window, **signals, **viral})
+    scored.sort(key=lambda row: float(row["start_seconds"]))
+    peak_start = float(peak["start_seconds"])
+    peak_end = float(peak["end_seconds"])
+    peak_idx = None
+    peak_score = 0.0
+    for i, row in enumerate(scored):
+        if float(row["start_seconds"]) == peak_start and float(row["end_seconds"]) == peak_end:
+            peak_idx = i
+            peak_score = float(row.get("viral_score", 0))
+            break
+    if peak_idx is None or peak_score <= 0:
+        return (round(peak_start, 2), round(peak_end, 2))
+    threshold = 0.5 * peak_score
+    start = peak_start
+    end = peak_end
+    # Grow one window to the left and one to the right per round, so the
+    # window stays centred on the peak instead of running away to one side.
+    li = peak_idx - 1
+    ri = peak_idx + 1
+    while True:
+        grew = False
+        if (li >= 0 and float(scored[li].get("viral_score", 0)) >= threshold
+                and (end - float(scored[li]["start_seconds"])) <= max_seconds):
+            start = float(scored[li]["start_seconds"])
+            li -= 1
+            grew = True
+        if (ri < len(scored) and float(scored[ri].get("viral_score", 0)) >= threshold
+                and (float(scored[ri]["end_seconds"]) - start) <= max_seconds):
+            end = float(scored[ri]["end_seconds"])
+            ri += 1
+            grew = True
+        if not grew:
+            break
+    if end - start < min_seconds:
+        centre = (peak_start + peak_end) / 2
+        start = centre - min_seconds / 2
+        end = centre + min_seconds / 2
+    if end - start > max_seconds:
+        centre = (peak_start + peak_end) / 2
+        start = centre - max_seconds / 2
+        end = centre + max_seconds / 2
+    return (round(start, 2), round(end, 2))
+
+
 def rank_review_windows(windows, transcript, top_n=8, source_score=None):
     """Score all windows with transcript + audio, then keep distinct top candidates.
 

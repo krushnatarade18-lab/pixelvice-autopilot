@@ -56,7 +56,7 @@ try:
     from src import fetch_top_video
     from src import pipeline
     from src import rank_moments
-    from src.analyze_authorized_clips import analyze_clip, rank_review_windows
+    from src.analyze_authorized_clips import analyze_clip, natural_moment_window, rank_review_windows
     from src.content_gates import (
         DEFAULT_MOMENT_SECONDS,
         MAX_MOMENT_SECONDS,
@@ -72,7 +72,7 @@ except ModuleNotFoundError:
     import fetch_top_video
     import pipeline
     import rank_moments
-    from analyze_authorized_clips import analyze_clip, rank_review_windows
+    from analyze_authorized_clips import analyze_clip, natural_moment_window, rank_review_windows
     from content_gates import (
         DEFAULT_MOMENT_SECONDS,
         MAX_MOMENT_SECONDS,
@@ -169,11 +169,13 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_scor
     Moment detection reuses the existing analyze/rank modules. Only the
     first ``analysis_seconds`` (default 30 minutes) are analysed: a full
     multi-hour VOD would not finish inside the daily workflow window.
-    Returns the top window plus a 25-40s clip window centred on its peak
-    (default 30s). Each ranked window is checked in order: its transcript
-    must be real speech, not song lyrics or Whisper-on-music garble
-    (9 Dec 2026: the SUPER IDOL lyrics were narrated as a GTA moment).
-    A window whose transcript is unusable is skipped, not narrated.
+    Returns the top window plus a clip window that follows the funny
+    part's natural length (Krishna, 10 Dec 2026: no fixed 60 s rule — if
+    the funny part is 65 s, take 65 s; Shorts run up to 3 min). Each
+    ranked window is checked in order: its transcript must be real
+    speech, not song lyrics or Whisper-on-music garble (9 Dec 2026: the
+    SUPER IDOL lyrics were narrated as a GTA moment). A window whose
+    transcript is unusable is skipped, not narrated.
     """
     total = _duration(video_path)
     if total < MIN_MOMENT_SECONDS:
@@ -191,12 +193,29 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_scor
                                  source_score=source_score)
     if not ranked:
         return None
-    clip_seconds = min(float(CLIP_SECONDS), total)
-    clip_seconds = max(MIN_MOMENT_SECONDS, min(MAX_MOMENT_SECONDS, clip_seconds))
     for top in ranked:
-        peak = (float(top["start_seconds"]) + float(top["end_seconds"])) / 2
-        start = max(0.0, min(peak - clip_seconds / 2, total - clip_seconds))
-        end = start + clip_seconds
+        # Natural length (Krishna, 10 Dec 2026): the clip window follows
+        # the funny part — expand around the peak while the reaction
+        # scores, up to 3 min. Fall back to the fixed 60 s window when
+        # the expansion cannot be computed.
+        natural = natural_moment_window(windows, transcript, top, source_score=source_score)
+        if natural is not None:
+            start, end = natural
+            # Slide the window inside the source without changing its length.
+            if start < 0:
+                end -= start
+                start = 0.0
+            if end > total:
+                start -= end - total
+                end = total
+            start = max(0.0, start)
+            end = min(total, end)
+        else:
+            clip_seconds = min(float(CLIP_SECONDS), total)
+            clip_seconds = max(MIN_MOMENT_SECONDS, min(MAX_MOMENT_SECONDS, clip_seconds))
+            peak = (float(top["start_seconds"]) + float(top["end_seconds"])) / 2
+            start = max(0.0, min(peak - clip_seconds / 2, total - clip_seconds))
+            end = start + clip_seconds
         window_segments = [
             seg for seg in transcript
             if float(seg.get("end", 0)) >= start and float(seg.get("start", 0)) <= end

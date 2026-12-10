@@ -170,14 +170,14 @@ class LoopBackBeatTests(unittest.TestCase):
                 "what_happened": "it happened",
                 "why_it_landed": "why"}
 
-    def test_final_beat_echoes_the_hook_title(self):
-        # The last beat must show the hook title again (loop-back) — the
-        # video ends where it began, so a re-watch feels continuous.
-        # No footage is repeated: only the headline echoes.
+    def test_final_beat_is_the_payoff_not_a_loop_back(self):
+        # Great ending (Krishna, 10 Dec 2026): the last beat is the
+        # payoff, never "WATCH IT AGAIN" — the video ends on the moment,
+        # it does not loop back to the hook.
         from src.shorts_edit import build_beats
         beats = build_beats(self._topic())
         self.assertEqual(len(beats), 32)
-        self.assertEqual(beats[-1][0], "WATCH IT AGAIN")
+        self.assertEqual(beats[-1][0], "THAT IS THE MOMENT")
         self.assertEqual(beats[-1][1], self._topic()["title"])
         self.assertEqual(beats[0][1], self._topic()["title"])
 

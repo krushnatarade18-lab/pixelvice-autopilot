@@ -286,13 +286,14 @@ class HonestScriptTests(unittest.TestCase):
         self.assertLessEqual(len(script.split()), 72)
         self.assertTrue(script.rstrip().endswith((".", "!", "?")))
 
-    def test_script_opens_with_a_hook_and_loops_back(self):
-        # Viral-max: the first line is "Wait for it" + the title (the
-        # creator's own words), and the last kept line echoes it so the
-        # video loops instead of just ending.
+    def test_script_opens_with_a_hook_and_ends_on_the_payoff(self):
+        # The first line is "Wait for it" + the title (the creator's own
+        # words). The ending is the payoff, never a loop-back echo
+        # (Krishna, 10 Dec 2026): the video ends on the moment.
         script = build_script(self._topic(clip_duration_seconds=60.0))
         self.assertTrue(script.startswith("Wait for it."))
-        self.assertIn("And here it comes again. Wait for it.", script)
+        self.assertIn("That is the moment — the best seconds of the whole stream.", script)
+        self.assertNotIn("And here it comes again. Wait for it.", script)
 
     def test_excerpt_cleanup_dedupes_repeats_and_ends_on_a_sentence(self):
         # A raw transcript repeats itself and runs on without punctuation.

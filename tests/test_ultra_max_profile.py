@@ -63,10 +63,12 @@ class ProfileConstantsTest(unittest.TestCase):
         self.assertEqual(FPS, 60)
         self.assertEqual(EXPECTED_FPS, 60.0)
 
-    def test_moment_target_is_60_seconds(self):
+    def test_moment_target_is_variable_up_to_3_minutes(self):
+        # Krishna, 10 Dec 2026: no fixed 60 s rule — the Short follows
+        # the funny part's natural length; Shorts run up to 3 min.
         self.assertEqual(content_gates.DEFAULT_MOMENT_SECONDS, 60)
         self.assertEqual(content_gates.MIN_MOMENT_SECONDS, 25)
-        self.assertEqual(content_gates.MAX_MOMENT_SECONDS, 60)
+        self.assertEqual(content_gates.MAX_MOMENT_SECONDS, 180)
 
     def test_transition_is_a_quarter_second(self):
         self.assertEqual(TRANSITION_SECONDS, 0.25)

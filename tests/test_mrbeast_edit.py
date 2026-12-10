@@ -13,6 +13,8 @@ from src.shorts_edit import (
     _make_headline_png,
     _make_visual,
     _original_mode_for,
+    beats_for_duration,
+    build_beats,
     _zoompan_filter,
     final_audio_mix_filters,
     headline_overlay_filters,
@@ -247,6 +249,46 @@ class MrBeastEditTests(unittest.TestCase):
         self.assertAlmostEqual(whooshes[0], 45.0 / 32, places=2)
         impacts = [t for t, kind in events if kind == "impact"]
         self.assertEqual(impacts, [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0])
+
+    def test_beats_follow_the_video_length(self):
+        # Krishna, 10 Dec 2026: no fixed 60 s rule — the Short follows
+        # the funny part's natural length (up to 3 min). Scenes stay
+        # ~1.9 s, so longer videos get more beats instead of slower cuts.
+        self.assertEqual(beats_for_duration(60.0), 32)
+        self.assertEqual(beats_for_duration(65.0), 35)
+        self.assertEqual(beats_for_duration(90.0), 48)
+        self.assertEqual(beats_for_duration(180.0), 96)
+        self.assertEqual(beats_for_duration(30.0), 32)
+
+    def test_build_beats_ends_on_the_payoff_not_a_loop_back(self):
+        # Great ending (Krishna, 10 Dec 2026): the last beat is the
+        # payoff, never "WATCH IT AGAIN".
+        topic = {"title": "Mud Racing in GTA 6!", "creator_name": "Typical Gamer",
+                 "auto_detected_candidate": True, "setup": "A mud race.",
+                 "what_happened": "The truck flips.", "why_it_landed": "Nobody expected it."}
+        beats = build_beats(topic, 35)
+        self.assertEqual(len(beats), 35)
+        self.assertEqual(beats[0][0], "LIVE MOMENT")
+        self.assertEqual(beats[-1], ("THAT IS THE MOMENT", "Mud Racing in GTA 6!"))
+        self.assertNotIn("WATCH IT AGAIN", [headline for headline, _ in beats])
+        # Default is still 32 beats.
+        self.assertEqual(len(build_beats(topic)), 32)
+
+    def test_validate_timeline_accepts_more_than_32_scenes(self):
+        # Variable length: a 65 s video has 35 scenes, not 32.
+        scenes = []
+        for i in range(1, 36):
+            scenes.append({
+                "scene": i, "start_seconds": (i - 1) * 1.857,
+                "end_seconds": i * 1.857, "motion": "punch_in_left",
+                "visual_type": "authorized_gameplay_with_hud",
+                "source_file": "clip.mp4", "source_in_seconds": 0.0,
+                "source_out_seconds": 1.857, "agreement_reference": "TOP_VIDEO_NO_WRITTEN_PERMISSION_RECORDED",
+                "hook": i == 1,
+            })
+        timeline = {"scene_count": 35, "scenes": scenes,
+                    "duration_seconds": 35 * 1.857, "gameplay_scene_count": 35}
+        self.assertEqual(len(validate_edit_timeline(timeline, 35 * 1.857)), 35)
 
 
 if __name__ == "__main__":
