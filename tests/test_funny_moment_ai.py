@@ -102,6 +102,40 @@ class AudioDecodeTests(unittest.TestCase):
             fma._WHISPER_MODEL = real
         self.assertIsInstance(seen["audio"], np.ndarray)
 
+    def test_transcribe_words_uses_script_words_when_counts_match(self):
+        # Regression (10 Dec 2026): Whisper mis-heard "their" as "there"
+        # in the narration, and the caption showed the mis-hearing. The
+        # narration IS the script, so when the counts match the captions
+        # use the script's words at Whisper's measured times.
+        class _FakeWord:
+            def __init__(self, word, start, end):
+                self.word, self.start, self.end = word, start, end
+
+        class _FakeSegment:
+            def __init__(self, words):
+                self.words = words
+
+        class _FakeModel:
+            def transcribe(self, audio, **kwargs):
+                return ([_FakeSegment([
+                    _FakeWord("they", 0.0, 0.3),
+                    _FakeWord("got", 0.3, 0.5),
+                    _FakeWord("speed", 0.5, 0.9),
+                    _FakeWord("on", 0.9, 1.0),
+                    _FakeWord("there", 1.0, 1.4),  # mis-heard: script says "their"
+                ])], None)
+
+        real = fma._WHISPER_MODEL
+        fma._WHISPER_MODEL = _FakeModel()
+        try:
+            result = fma.transcribe_words(self.audio, "they got speed on their")
+        finally:
+            fma._WHISPER_MODEL = real
+        self.assertEqual([word["word"] for word in result],
+                         ["they", "got", "speed", "on", "their"])
+        self.assertEqual([word["start"] for word in result],
+                         [0.0, 0.3, 0.5, 0.9, 1.0])
+
 
 class FunnyMomentAIScoringTests(unittest.TestCase):
     def test_reaction_language_and_audio_are_scored(self):

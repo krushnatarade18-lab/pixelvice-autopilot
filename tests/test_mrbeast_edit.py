@@ -10,12 +10,33 @@ from src.shorts_edit import (
     HOOK_TITLE_SIZE,
     HUD_CAPTION_SIZE,
     _bed_events,
+    _make_headline_png,
     _make_visual,
     _zoompan_filter,
+    headline_overlay_filters,
     motion_preset_for_scene,
     scene_duration_for,
     split_narration_captions,
 )
+
+
+def _white_pixels(path, box):
+    """Set of (x, y) near-white opaque pixels inside box (x0, y0, x1, y1)."""
+    from PIL import Image
+    img = Image.open(path).convert("RGBA").crop(box)
+    pixels = img.load()
+    white = set()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = pixels[x, y]
+            if a > 200 and r > 200 and g > 200 and b > 200:
+                white.add((x, y))
+    return white
+
+
+def _white_bbox(pixels):
+    return (min(x for x, _ in pixels), max(x for x, _ in pixels),
+            min(y for _, y in pixels), max(y for _, y in pixels))
 
 
 def _thirty_two_scene_timeline():
@@ -67,6 +88,61 @@ class MrBeastEditTests(unittest.TestCase):
             _make_visual(hook, "Live moment", "Caption text", 1, 32, footage=False)
             _make_visual(plain, "Live moment", "Caption text", 2, 32, footage=False)
             self.assertNotEqual(hook.read_bytes(), plain.read_bytes())
+
+    def test_headline_text_is_not_baked_into_segments(self):
+        # Regression (10 Dec 2026): the headline was baked into each beat's
+        # segment, so the 0.25 s xfade showed the old and new headline at
+        # once. Segments must carry no headline text; the headline lives
+        # in its own PNG, overlaid after the xfade.
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            for footage, box in ((True, (78, 177, 978, 317)),
+                                 (False, (78, 600, 978, 1400))):
+                with_text = td / f"with_{footage}.png"
+                without_text = td / f"without_{footage}.png"
+                headline_only = td / f"headline_{footage}.png"
+                _make_visual(with_text, "Mud Racing in GTA 6", "Caption text",
+                             3, 32, footage=footage)
+                _make_visual(without_text, "Mud Racing in GTA 6", "Caption text",
+                             3, 32, footage=footage, include_text=False)
+                _make_headline_png(headline_only, "Mud Racing in GTA 6",
+                                   "Caption text", 3, 32, footage=footage)
+                with_white = _white_pixels(with_text, box)
+                without_white = _white_pixels(without_text, box)
+                headline_white = _white_pixels(headline_only, box)
+                self.assertGreater(len(with_white), 0)
+                self.assertEqual(without_white, set())
+                self.assertGreater(len(headline_white), 0)
+                # The standalone headline PNG carries the text at exactly
+                # the same pixels as the old baked-in visual.
+                self.assertEqual(_white_bbox(headline_white), _white_bbox(with_white))
+
+    def test_headline_overlay_windows_never_overlap(self):
+        # Regression (10 Dec 2026): two headlines were visible at once
+        # during the xfade. The post-xfade overlay windows must be
+        # adjacent and never overlap, so only one headline is ever shown.
+        import re
+        scene_duration, transition = 1.9, 0.25
+        step = scene_duration - transition
+        timeline = [
+            {"start_seconds": round(i * step, 3),
+             "end_seconds": round(i * step + scene_duration, 3)}
+            for i in range(32)
+        ]
+        fragment, label = headline_overlay_filters(
+            timeline, [f"headline_{i + 1:02d}.png" for i in range(32)])
+        windows = re.findall(r"enable='between\(t,([0-9.]+),([0-9.]+)\)", fragment)
+        self.assertEqual(len(windows), 32)
+        self.assertEqual(label, "vhl32")
+        self.assertEqual(fragment.count("overlay="), 32)
+        self.assertEqual(fragment.count("fade=t=in"), 32)
+        starts = [float(start) for start, _ in windows]
+        ends = [float(end) for _, end in windows]
+        for i in range(31):
+            self.assertEqual(ends[i], starts[i + 1])
+        self.assertEqual(ends[-1], timeline[-1]["end_seconds"])
+        for i in range(32):
+            self.assertIn(f"[{i + 1}:v]", fragment)
 
     def test_timeline_requires_hook_on_scene_1_only(self):
         self.assertEqual(

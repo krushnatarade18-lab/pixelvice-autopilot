@@ -253,6 +253,14 @@ def transcribe_words(path, script=None):
         matched = sum(1 for word in recognised if word in script_set)
         if recognised and script_set and matched / len(recognised) < 0.5:
             return _even_split(duration)
+    if script_words and len(words) == len(script_words):
+        # Same count, so the narration IS the script: the captions show
+        # the script's words at Whisper's measured times. Whisper
+        # mis-hears homophones ("there" for "their", 10 Dec 2026) — the
+        # spoken word is the script word, and the captions must match the
+        # spoken word.
+        return [{"word": script_words[i], "start": word["start"],
+                 "end": word["end"]} for i, word in enumerate(words)]
     return words
 
 

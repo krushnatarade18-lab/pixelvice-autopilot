@@ -123,7 +123,51 @@ def _fit_lines(draw, text, font, max_width, max_lines=3):
     return lines[:max_lines]
 
 
-def _make_visual(path, headline, caption, index, total, footage=False, width=W, height=H):
+def _draw_beat_text(d, headline, caption, index, total, footage):
+    """Draw one beat's headline (+ card paragraph) at the exact positions
+    _make_visual used. Headlines are rendered as a separate transparent
+    PNG and overlaid AFTER the xfade (see headline_overlay_filters), so
+    two headlines never cross-dissolve into each other — the ghosting seen
+    on 10 Dec 2026, where the old and new headline were both visible for
+    the 0.25 s xfade. _make_visual draws the same text when
+    include_text=True (the default, kept for existing callers/tests).
+    """
+    if footage:
+        headline_font = _font(HUD_HEADLINE_SIZE)
+        for j, line in enumerate(_fit_lines(d, headline.upper(), headline_font, 900, 2)):
+            d.text((78, 177 + j * 70), line, font=headline_font, fill=(255, 255, 255, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
+    else:
+        hook = index == 1
+        title_font = _font(HOOK_TITLE_SIZE if hook else CARD_TITLE_SIZE)
+        body_font = _font(CARD_BODY_SIZE)
+        title_step = 132 if hook else 118
+        y = 600
+        for line in _fit_lines(d, headline.upper(), title_font, 880, 4):
+            d.text((78, y), line, font=title_font, fill=(255, 255, 255, 255), stroke_width=6 if hook else 4, stroke_fill=(0, 0, 0, 255))
+            y += title_step
+        y += 38
+        for line in _fit_lines(d, caption, body_font, 880, 3):
+            d.text((88, y), line, font=body_font, fill=(218, 232, 248, 255), stroke_width=2, stroke_fill=(0, 0, 0, 180))
+            y += 68
+
+
+def _make_headline_png(path, headline, caption, index, total, footage=False, width=W, height=H):
+    """Transparent PNG with only the beat's headline (+ card paragraph).
+
+    Overlaid after the xfade with a hard enable window per scene (see
+    headline_overlay_filters), so the headline switches instantly at the
+    cut instead of cross-dissolving with the previous beat's headline.
+    Drawn at the same 1080x1920 canvas and resized the same way as
+    _make_visual, so the text lands at exactly the same pixels.
+    """
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    _draw_beat_text(ImageDraw.Draw(img), headline, caption, index, total, footage)
+    if (width, height) != (W, H):
+        img = img.resize((int(width), int(height)), Image.LANCZOS)
+    img.save(path)
+
+
+def _make_visual(path, headline, caption, index, total, footage=False, width=W, height=H, include_text=True):
     """Draw one beat's HUD/card, at the render's target resolution.
 
     The layout is drawn at the classic 1080x1920 canvas and resized to
@@ -164,17 +208,8 @@ def _make_visual(path, headline, caption, index, total, footage=False, width=W, 
             # Hook slam: thick accent bar above the title block so scene 1
             # reads instantly in the first second of the Short.
             d.rounded_rectangle((58, 540, 1022, 560), radius=10, fill=(*accent, 255))
-        title_font = _font(HOOK_TITLE_SIZE if hook else CARD_TITLE_SIZE)
-        body_font = _font(CARD_BODY_SIZE)
-        title_step = 132 if hook else 118
-        y = 600
-        for line in _fit_lines(d, headline.upper(), title_font, 880, 4):
-            d.text((78, y), line, font=title_font, fill=(255, 255, 255, 255), stroke_width=6 if hook else 4, stroke_fill=(0, 0, 0, 255))
-            y += title_step
-        y += 38
-        for line in _fit_lines(d, caption, body_font, 880, 3):
-            d.text((88, y), line, font=body_font, fill=(218, 232, 248, 255), stroke_width=2, stroke_fill=(0, 0, 0, 180))
-            y += 68
+        if include_text:
+            _draw_beat_text(d, headline, caption, index, total, footage=False)
         d.rounded_rectangle((88, 1600, 992, 1620), radius=10, fill=(50, 58, 86, 255))
         d.rounded_rectangle((88, 1600, 88 + int(904 * index / total), 1620), radius=10, fill=(*accent, 255))
         d.text((88, 1680), "PIXELVICE  •  ORIGINAL GAMING COMMENTARY", font=_font(25), fill=(218, 230, 245, 255))
@@ -186,9 +221,8 @@ def _make_visual(path, headline, caption, index, total, footage=False, width=W, 
         # double up and clutter the frame.
         d.rounded_rectangle((42, 110, 1038, 330), radius=34, fill=(5, 8, 20, 190), outline=(*accent, 230), width=4)
         d.text((78, 137), f"PIXELVICE  /  {index:02d}", font=_font(26), fill=(*accent, 255))
-        headline_font = _font(HUD_HEADLINE_SIZE)
-        for j, line in enumerate(_fit_lines(d, headline.upper(), headline_font, 900, 2)):
-            d.text((78, 177 + j * 70), line, font=headline_font, fill=(255, 255, 255, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
+        if include_text:
+            _draw_beat_text(d, headline, caption, index, total, footage=True)
         d.rounded_rectangle((82, 1730, 998, 1745), radius=8, fill=(70, 75, 95, 220))
         d.rounded_rectangle((82, 1730, 82 + int(916 * index / total), 1745), radius=8, fill=(*accent, 255))
 
@@ -374,6 +408,42 @@ def word_caption_filters(word_timings, width, height):
     return ",".join(parts)
 
 
+def headline_overlay_filters(timeline, headline_paths):
+    """filter_complex fragment overlaying per-scene headline PNGs after the xfade.
+
+    ``timeline`` is the edit-timeline scene list (start_seconds per scene);
+    ``headline_paths`` the matching transparent headline PNGs, in scene
+    order. Each headline is visible only for its scene's visible step
+    (start_seconds .. next scene's start_seconds; the last scene runs to
+    its end_seconds) and slides+fades in over 0.18 s, exactly like the old
+    baked-in HUD — but the windows never overlap, so two headlines can
+    never be on screen at once. The 10 Dec 2026 ghosting (old + new
+    headline both visible during the 0.25 s xfade) is impossible by
+    construction. Returns (filter_string, final_label); ("", "0:v") when
+    there is nothing to overlay.
+    """
+    if not timeline or not headline_paths:
+        return "", "0:v"
+    parts = []
+    prev = "0:v"
+    for i, (row, _path) in enumerate(zip(timeline, headline_paths)):
+        start = float(row["start_seconds"])
+        if i + 1 < len(timeline):
+            end = float(timeline[i + 1]["start_seconds"])
+        else:
+            end = float(row["end_seconds"])
+        label = f"hl{i + 1}"
+        out = f"vhl{i + 1}"
+        parts.append(
+            f"[{i + 1}:v]format=rgba,fade=t=in:st={start:.3f}:d=0.18:alpha=1[{label}];"
+            f"[{prev}][{label}]overlay="
+            f"x='if(lt(t-{start:.3f},0.18),-100+555.56*(t-{start:.3f}),0)':y=0:"
+            f"enable='between(t,{start:.3f},{end:.3f})'[{out}]"
+        )
+        prev = out
+    return ";".join(parts), prev
+
+
 def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root, narration_script=None,
                        target_duration=None, target_width=None, target_height=None,
                        word_timings=None):
@@ -467,13 +537,21 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         middle = (len(beats) + 1) / 2
         slowmo_beat = min(footage_indices, key=lambda i: abs(i - middle))
     segment_paths = []
+    headline_paths = []
     timeline = []
 
     for index, (headline, caption) in enumerate(beats, 1):
         use_footage = uses_gameplay(index, len(beats), bool(gameplay_clips))
         visual = Path(temp_root) / f"beat_{index:02d}.png"
+        # ULTRA MAX fix (10 Dec 2026): the headline is NOT baked into the
+        # segment — it is overlaid after the xfade (headline_overlay_filters),
+        # so two headlines never cross-dissolve into each other.
         _make_visual(visual, headline, caption, index, len(beats), footage=use_footage,
-                     width=width, height=height)
+                     width=width, height=height, include_text=False)
+        headline_png = Path(temp_root) / f"headline_{index:02d}.png"
+        _make_headline_png(headline_png, headline, caption, index, len(beats),
+                           footage=use_footage, width=width, height=height)
+        headline_paths.append(headline_png)
         segment = Path(temp_root) / f"segment_{index:02d}.mp4"
         frames = max(1, round(scene_duration * FPS))
         source_seek = None
@@ -630,16 +708,35 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in segment_paths), encoding="utf-8")
         _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(assembled_video)])
 
-    # Word-by-word kinetic captions (ULTRA MAX): the current word, big and
-    # boxed, timed from the Whisper word timestamps of the narration.
+    # Headlines + word captions, applied AFTER the xfade (ULTRA MAX fix,
+    # 10 Dec 2026): text is never baked into the segments, so the old and
+    # new headline cannot cross-dissolve into each other during the 0.25 s
+    # transition. One pass does both overlays and captions, so there is no
+    # extra encode generation.
     captioned_video = assembled_video
+    overlay_fragment, overlay_label = headline_overlay_filters(timeline, headline_paths)
     caption_filters = word_caption_filters(word_timings, width, height) if word_timings else ""
-    if caption_filters:
+    if overlay_fragment and caption_filters:
+        chain = overlay_fragment + f";[{overlay_label}]{caption_filters}[vout]"
+        out_label = "vout"
+    elif overlay_fragment:
+        chain = overlay_fragment
+        out_label = overlay_label
+    elif caption_filters:
+        chain = f"[0:v]{caption_filters}[vout]"
+        out_label = "vout"
+    else:
+        chain = ""
+    if chain:
         captioned_video = Path(temp_root) / "captioned_video.mp4"
-        _run(["ffmpeg", "-y", "-i", str(assembled_video),
-              "-vf", caption_filters,
-              "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-              "-c:a", "copy", str(captioned_video)])
+        inputs = ["-i", str(assembled_video)]
+        for headline_png in headline_paths:
+            inputs += ["-loop", "1", "-i", str(headline_png)]
+        _run(["ffmpeg", "-y"] + inputs + [
+            "-filter_complex", chain,
+            "-map", f"[{out_label}]", "-map", "0:a",
+            "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+            "-c:a", "copy", str(captioned_video)])
 
     bed = Path(temp_root) / "original_sfx_bed.wav"
     _make_original_audio_bed(bed, duration)
