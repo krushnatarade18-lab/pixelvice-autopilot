@@ -182,6 +182,54 @@ def viral_score(signals, window_seconds, source_score=None):
     }
 
 
+def _align_words_to_script(words, script_words):
+    """Map Whisper's words to the script's words at Whisper's timestamps.
+
+    The captions must show the narration, not Whisper's guess: Whisper
+    mis-hears homophones ("there" for "their", 10 Dec 2026) and splits
+    or merges words ("stand out" for "standout"), so requiring an exact
+    word-count match is fragile — one split disables the mapping for the
+    whole video. Align the two word lists with difflib instead: equal
+    and replace blocks take the script's word (the spoken word is the
+    script word), a script word spanning several Whisper words takes
+    their combined span, and Whisper-only words are kept as heard.
+    When the lists barely agree (ratio < 0.6 — music, a different
+    speaker, hallucination), return Whisper's words unchanged.
+    """
+    import difflib
+    import re
+
+    norm = lambda text: re.sub(r"[^a-z0-9']", "", str(text).lower())
+    whisper_norm = [norm(word["word"]) for word in words]
+    script_norm = [norm(word) for word in script_words]
+    matcher = difflib.SequenceMatcher(a=whisper_norm, b=script_norm, autojunk=False)
+    if matcher.ratio() < 0.6:
+        return words
+    aligned = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        w_block = words[i1:i2]
+        s_block = script_words[j1:j2]
+        if tag in ("equal", "replace") and w_block and s_block:
+            if len(w_block) == len(s_block):
+                for word, script_word in zip(w_block, s_block):
+                    aligned.append({"word": script_word, "start": word["start"], "end": word["end"]})
+            else:
+                # Split/merge: spread the script words evenly across the
+                # Whisper block's combined time span.
+                start = w_block[0]["start"]
+                end = w_block[-1]["end"]
+                span = max(0.0, end - start)
+                for k, script_word in enumerate(s_block):
+                    aligned.append({"word": script_word,
+                                    "start": round(start + span * k / len(s_block), 3),
+                                    "end": round(start + span * (k + 1) / len(s_block), 3)})
+        elif tag == "insert":
+            # Whisper-only words: keep as heard.
+            aligned.extend(w_block)
+        # "delete": script words Whisper missed have no timestamp to show.
+    return aligned or words
+
+
 def transcribe_words(path, script=None):
     """Word-level timestamps for narration audio (word-by-word captions).
 
@@ -253,14 +301,11 @@ def transcribe_words(path, script=None):
         matched = sum(1 for word in recognised if word in script_set)
         if recognised and script_set and matched / len(recognised) < 0.5:
             return _even_split(duration)
-    if script_words and len(words) == len(script_words):
-        # Same count, so the narration IS the script: the captions show
-        # the script's words at Whisper's measured times. Whisper
-        # mis-hears homophones ("there" for "their", 10 Dec 2026) — the
-        # spoken word is the script word, and the captions must match the
-        # spoken word.
-        return [{"word": script_words[i], "start": word["start"],
-                 "end": word["end"]} for i, word in enumerate(words)]
+    if script_words:
+        # The captions must show the narration, not Whisper's guess:
+        # align Whisper's words to the script (homophones and splits
+        # corrected at Whisper's measured times).
+        return _align_words_to_script(words, script_words)
     return words
 
 

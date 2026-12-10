@@ -136,6 +136,44 @@ class AudioDecodeTests(unittest.TestCase):
         self.assertEqual([word["start"] for word in result],
                          [0.0, 0.3, 0.5, 0.9, 1.0])
 
+    def test_transcribe_words_aligns_despite_split_words(self):
+        # Regression (10 Dec 2026, real case): Whisper split "standout"
+        # into "stand out", so the word counts differed (132 vs 131) and
+        # the exact-count mapping never fired — the caption kept Whisper's
+        # "there" for the script's "their". Alignment fixes both: the
+        # split merges back to "standout" and the homophone is corrected.
+        class _FakeWord:
+            def __init__(self, word, start, end):
+                self.word, self.start, self.end = word, start, end
+
+        class _FakeSegment:
+            def __init__(self, words):
+                self.words = words
+
+        class _FakeModel:
+            def transcribe(self, audio, **kwargs):
+                return ([_FakeSegment([
+                    _FakeWord("a", 0.0, 0.2),
+                    _FakeWord("stand", 0.2, 0.4),  # split: script says "standout"
+                    _FakeWord("out", 0.4, 0.6),
+                    _FakeWord("they", 0.6, 0.8),
+                    _FakeWord("got", 0.8, 1.0),
+                    _FakeWord("speed", 1.0, 1.2),
+                    _FakeWord("on", 1.2, 1.3),
+                    _FakeWord("there", 1.3, 1.6),  # mis-heard: script says "their"
+                ])], None)
+
+        real = fma._WHISPER_MODEL
+        fma._WHISPER_MODEL = _FakeModel()
+        try:
+            result = fma.transcribe_words(self.audio, "a standout they got speed on their")
+        finally:
+            fma._WHISPER_MODEL = real
+        self.assertEqual([word["word"] for word in result],
+                         ["a", "standout", "they", "got", "speed", "on", "their"])
+        standout = result[1]
+        self.assertEqual((standout["start"], standout["end"]), (0.2, 0.6))
+
 
 class FunnyMomentAIScoringTests(unittest.TestCase):
     def test_reaction_language_and_audio_are_scored(self):
