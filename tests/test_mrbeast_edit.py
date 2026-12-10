@@ -12,6 +12,7 @@ from src.shorts_edit import (
     _bed_events,
     _make_headline_png,
     _make_visual,
+    _original_mode_for,
     _zoompan_filter,
     final_audio_mix_filters,
     headline_overlay_filters,
@@ -159,6 +160,49 @@ class MrBeastEditTests(unittest.TestCase):
         no_peak = final_audio_mix_filters(60.0)
         self.assertNotIn("volume=0.45", no_peak)
         self.assertIn("[voice][duckedgame][duckedfx]amix", no_peak)
+
+    def test_original_mode_is_all_footage_when_window_covers_it(self):
+        # Krishna, 10 Dec 2026: no big colourful text, no cards — the video
+        # must look like the creator's own video. All 32 beats are real
+        # gameplay when the distinct window covers them.
+        original, beats, transition, _ = _original_mode_for(60.0, 60.0)
+        self.assertTrue(original)
+        self.assertEqual(beats, 32)
+        self.assertEqual(transition, 0.0)
+        original, beats, _, _ = _original_mode_for(25.0, 25.0)
+        self.assertTrue(original)
+        self.assertEqual(beats, 32)
+
+    def test_original_mode_falls_back_to_cards_on_short_windows(self):
+        # The no-loop gate still rules: a window shorter than the duration
+        # cannot cover 32 footage beats, so the card split is used instead
+        # of looping frames. (Legacy path; the daily moment path always has
+        # window == duration.)
+        original, beats, _, _ = _original_mode_for(45.0, 41.0)
+        self.assertFalse(original)
+        self.assertEqual(beats, 28)
+        # Rounding edge: 50 s snaps a frame up, so all-footage does not fit.
+        original, beats, _, _ = _original_mode_for(50.0, 50.0)
+        self.assertFalse(original)
+        self.assertEqual(beats, 28)
+        original, beats, _, _ = _original_mode_for(60.0, 60.0, has_gameplay=False)
+        self.assertFalse(original)
+        self.assertEqual(beats, 0)
+
+    def test_visual_without_hud_is_fully_transparent(self):
+        # Original look: no headline box, no labels, no progress bar.
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as td:
+            plain = Path(td) / "plain.png"
+            _make_visual(plain, "Mud Racing in GTA 6", "Caption text",
+                         3, 32, footage=True, hud=False)
+            img = Image.open(plain).convert("RGBA")
+            self.assertEqual(img.getchannel("A").getextrema(), (0, 0))
+
+    def test_headline_overlay_pass_is_skipped_with_no_headlines(self):
+        # Original mode writes no headline PNGs, so the overlay pass must
+        # be a no-op and the caption-only pass runs instead.
+        self.assertEqual(headline_overlay_filters([], []), ("", "0:v"))
 
     def test_timeline_requires_hook_on_scene_1_only(self):
         self.assertEqual(

@@ -167,8 +167,12 @@ def _make_headline_png(path, headline, caption, index, total, footage=False, wid
     img.save(path)
 
 
-def _make_visual(path, headline, caption, index, total, footage=False, width=W, height=H, include_text=True):
+def _make_visual(path, headline, caption, index, total, footage=False, width=W, height=H, include_text=True, hud=True):
     """Draw one beat's HUD/card, at the render's target resolution.
+
+    ``hud=False`` draws nothing (a transparent image): the PixelVice
+    original look (Krishna, 10 Dec 2026) has no headline box, no labels
+    and no progress bar — the frame looks like the creator's own video.
 
     The layout is drawn at the classic 1080x1920 canvas and resized to
     the target at the end: the same layout works for a 720p source or a
@@ -177,10 +181,10 @@ def _make_visual(path, headline, caption, index, total, footage=False, width=W, 
     touched 2M pixels at 1080p and would touch 8.3M at 4K).
     """
     accent = [(0, 225, 255), (255, 65, 170), (255, 190, 45), (115, 255, 145)][(index - 1) % 4]
-    img = Image.new("RGBA", (W, H), (0, 0, 0, 0) if footage else (7, 10, 28, 255))
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0) if (footage or not hud) else (7, 10, 28, 255))
     d = ImageDraw.Draw(img)
 
-    if not footage:
+    if not footage and hud:
         top, bottom = (5, 10, 32), (34, 8, 58)
         strip = Image.new("RGB", (1, 256))
         spx = strip.load()
@@ -214,17 +218,17 @@ def _make_visual(path, headline, caption, index, total, footage=False, width=W, 
         d.rounded_rectangle((88, 1600, 88 + int(904 * index / total), 1620), radius=10, fill=(*accent, 255))
         d.text((88, 1680), "PIXELVICE  •  ORIGINAL GAMING COMMENTARY", font=_font(25), fill=(218, 230, 245, 255))
     else:
-        # Transparent editorial HUD over permission-approved gameplay.
-        # ULTRA MAX: headline + progress bar only. The narration captions
-        # are word-by-word kinetic captions burned in by drawtext (timed
-        # from Whisper word timestamps); a second caption box here would
-        # double up and clutter the frame.
-        d.rounded_rectangle((42, 110, 1038, 330), radius=34, fill=(5, 8, 20, 190), outline=(*accent, 230), width=4)
-        d.text((78, 137), f"PIXELVICE  /  {index:02d}", font=_font(26), fill=(*accent, 255))
-        if include_text:
-            _draw_beat_text(d, headline, caption, index, total, footage=True)
-        d.rounded_rectangle((82, 1730, 998, 1745), radius=8, fill=(70, 75, 95, 220))
-        d.rounded_rectangle((82, 1730, 82 + int(916 * index / total), 1745), radius=8, fill=(*accent, 255))
+        # Original look (Krishna, 10 Dec 2026): no HUD at all — no headline
+        # box, no labels, no progress bar. The frame is the creator's own
+        # footage, lightly graded. The old HUD is kept behind hud=True for
+        # the legacy card-split fallback (short windows).
+        if hud:
+            d.rounded_rectangle((42, 110, 1038, 330), radius=34, fill=(5, 8, 20, 190), outline=(*accent, 230), width=4)
+            d.text((78, 137), f"PIXELVICE  /  {index:02d}", font=_font(26), fill=(*accent, 255))
+            if include_text:
+                _draw_beat_text(d, headline, caption, index, total, footage=True)
+            d.rounded_rectangle((82, 1730, 998, 1745), radius=8, fill=(70, 75, 95, 220))
+            d.rounded_rectangle((82, 1730, 82 + int(916 * index / total), 1745), radius=8, fill=(*accent, 255))
 
     if (width, height) != (W, H):
         img = img.resize((int(width), int(height)), Image.LANCZOS)
@@ -473,6 +477,53 @@ def final_audio_mix_filters(duration, peak_start=None, peak_end=None):
     )
 
 
+def _layout_for(duration, distinct_window, footage_beats, beat_count=BEAT_COUNT):
+    """(transition, scene_duration) for a given footage-beat count.
+
+    Cinematic transitions: beats cross-dissolve, so each segment is a
+    little longer than the visible step (segment = step + transition).
+    The transition shrinks when the window is short, so the no-loop
+    rule still holds. With a 60s window the full 0.25s dissolve fits;
+    with a 25s window it drops to ~0.11s; below 0.05s the edit uses
+    hard cuts.
+    """
+    transition = 0.0
+    if distinct_window > 0 and footage_beats > 0:
+        max_transition = (distinct_window * beat_count / footage_beats - duration) / max(1, beat_count - 1)
+        transition = min(TRANSITION_SECONDS, max(0.0, max_transition))
+        if transition < 0.05:
+            transition = 0.0
+        transition = round(transition, 2)
+    scene_duration = scene_duration_for(duration + (beat_count - 1) * transition, beat_count)
+    return transition, scene_duration
+
+
+def _original_mode_for(duration, distinct_window, beat_count=BEAT_COUNT, has_gameplay=True):
+    """Decide whether the render can be all-footage original (Krishna, 10 Dec 2026).
+
+    Original look: no headline box, no labels, no progress bar, no graphic
+    cards — every beat is real gameplay, so the video looks like the
+    creator's own video. The channel's purpose is the best moment, to save
+    the audience watching the whole live stream or full video.
+
+    All-footage needs the distinct window to cover every beat (the no-loop
+    gate); when the window is too short, the card split is used so the
+    duration still fills without looping. The daily moment path always has
+    window == duration, so it always renders original. Returns
+    (original_mode, footage_beats, transition, scene_duration).
+    """
+    if not has_gameplay:
+        transition, scene_duration = _layout_for(duration, distinct_window, 0, beat_count)
+        return False, 0, transition, scene_duration
+    transition, scene_duration = _layout_for(duration, distinct_window, beat_count, beat_count)
+    if distinct_window + 0.10 >= beat_count * scene_duration:
+        return True, beat_count, transition, scene_duration
+    # Window too short for all-footage: card split (legacy).
+    footage_beats = sum(1 for i in range(1, beat_count + 1) if uses_gameplay(i, beat_count, True))
+    transition, scene_duration = _layout_for(duration, distinct_window, footage_beats, beat_count)
+    return False, footage_beats, transition, scene_duration
+
+
 def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root, narration_script=None,
                        target_duration=None, target_width=None, target_height=None,
                        word_timings=None):
@@ -514,28 +565,14 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         duration = min(60.0, max(45.0, narration_seconds))
     source_media_info = {id(clip): probe_video_source(clip["path"]) for clip in gameplay_clips}
     source_durations = {id(clip): validate_gameplay_source(clip, source_media_info[id(clip)]) for clip in gameplay_clips}
-    footage_beats = sum(1 for i in range(1, len(beats) + 1) if uses_gameplay(i, len(beats), bool(gameplay_clips)))
     distinct_window = sum(float(c["end_seconds"]) - float(c["start_seconds"]) for c in gameplay_clips)
-    # Cinematic transitions: beats cross-dissolve, so each segment is a
-    # little longer than the visible step (segment = step + transition).
-    # The transition shrinks when the window is short, so the no-loop
-    # rule still holds: 28 footage beats must fit inside the window.
-    # With a 60s window the full 0.25s dissolve fits; with a 25s window
-    # it drops to ~0.11s; below 0.05s the edit uses hard cuts.
-    transition = 0.0
-    if gameplay_clips and distinct_window > 0 and footage_beats > 0:
-        max_transition = (distinct_window * len(beats) / footage_beats - duration) / max(1, len(beats) - 1)
-        transition = min(TRANSITION_SECONDS, max(0.0, max_transition))
-        if transition < 0.05:
-            transition = 0.0
-        transition = round(transition, 2)
-    scene_duration = scene_duration_for(
-        duration + (len(beats) - 1) * transition, len(beats))
+    original_mode, footage_beats, transition, scene_duration = _original_mode_for(
+        duration, distinct_window, len(beats), bool(gameplay_clips))
     # No-loop gate: the distinct gameplay window must cover every footage
-    # beat exactly once. 28 of 32 beats show footage, so the window must
-    # be at least 28 * scene_duration; otherwise fail loudly instead of
-    # looping the same frames (the 9 Dec 2026 bug: a 15s clip stretched
-    # to 50s by replaying the same frames).
+    # beat exactly once (all 32 in original mode, 28 with the card split),
+    # so the window must be at least footage_beats * scene_duration;
+    # otherwise fail loudly instead of looping the same frames (the 9 Dec
+    # 2026 bug: a 15s clip stretched to 50s by replaying the same frames).
     if gameplay_clips and distinct_window + 0.10 < footage_beats * scene_duration:
         raise RuntimeError(
             f"Not enough distinct footage to fill {duration:.1f}s without looping: "
@@ -559,8 +596,10 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         raise RuntimeError("Ran out of distinct footage while laying out the edit.")
     # Speed ramp: the footage beat nearest the middle (the moment peak,
     # which the clip window is centred on) plays at 2/3 speed.
-    footage_indices = [i for i in range(1, len(beats) + 1)
-                       if uses_gameplay(i, len(beats), bool(gameplay_clips))]
+    def _is_footage(index):
+        return True if original_mode else uses_gameplay(index, len(beats), bool(gameplay_clips))
+
+    footage_indices = [i for i in range(1, len(beats) + 1) if _is_footage(i)]
     slowmo_beat = None
     if footage_indices:
         middle = (len(beats) + 1) / 2
@@ -570,17 +609,19 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     timeline = []
 
     for index, (headline, caption) in enumerate(beats, 1):
-        use_footage = uses_gameplay(index, len(beats), bool(gameplay_clips))
+        use_footage = _is_footage(index)
         visual = Path(temp_root) / f"beat_{index:02d}.png"
-        # ULTRA MAX fix (10 Dec 2026): the headline is NOT baked into the
-        # segment — it is overlaid after the xfade (headline_overlay_filters),
-        # so two headlines never cross-dissolve into each other.
+        # Original look (10 Dec 2026): no HUD at all (hud=False), so the
+        # frame is the creator's own footage. The headline fix (overlay
+        # after the xfade) only applies to the legacy card split, where
+        # headlines still exist.
         _make_visual(visual, headline, caption, index, len(beats), footage=use_footage,
-                     width=width, height=height, include_text=False)
-        headline_png = Path(temp_root) / f"headline_{index:02d}.png"
-        _make_headline_png(headline_png, headline, caption, index, len(beats),
-                           footage=use_footage, width=width, height=height)
-        headline_paths.append(headline_png)
+                     width=width, height=height, include_text=False, hud=not original_mode)
+        if not original_mode:
+            headline_png = Path(temp_root) / f"headline_{index:02d}.png"
+            _make_headline_png(headline_png, headline, caption, index, len(beats),
+                               footage=use_footage, width=width, height=height)
+            headline_paths.append(headline_png)
         segment = Path(temp_root) / f"segment_{index:02d}.mp4"
         frames = max(1, round(scene_duration * FPS))
         source_seek = None
