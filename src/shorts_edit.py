@@ -444,6 +444,35 @@ def headline_overlay_filters(timeline, headline_paths):
     return ";".join(parts), prev
 
 
+def final_audio_mix_filters(duration, peak_start=None, peak_end=None):
+    """filter_complex for the final mix: narration + game audio + SFX bed.
+
+    The creator's voice must stay audible (Krishna, 10 Dec 2026: the old
+    mix buried it — game audio at 0.30 with hard ducking, so the Short
+    was almost all our narration). The game audio now runs at 0.55 with
+    gentle ducking (threshold 0.06, ratio 3.5), and during the moment-peak
+    window the narration dips to 0.45 so the creator's reaction comes
+    through clean. The limiter still caps the output at 0.94.
+    """
+    if peak_start is not None and peak_end is not None and peak_end > peak_start:
+        voice_chain = (
+            f"[voice]volume=0.45:enable='between(t,{peak_start:.3f},{peak_end:.3f})'[voiceout];"
+        )
+        voice_label = "voiceout"
+    else:
+        voice_chain = ""
+        voice_label = "voice"
+    return (
+        "[0:a]volume=0.55,highpass=f=65[game_raw];"
+        f"[1:a]highpass=f=75,acompressor=threshold=-19dB:ratio=2.8:attack=12:release=150,"
+        f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur={duration:.3f},asplit=3[voice][voicekey_game][voicekey_fx];"
+        f"[2:a]volume=0.42,afade=t=in:st=0:d=0.8,afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fxraw];"
+        "[game_raw][voicekey_game]sidechaincompress=threshold=0.06:ratio=3.5:attack=20:release=300[duckedgame];"
+        "[fxraw][voicekey_fx]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
+        f"{voice_chain}[{voice_label}][duckedgame][duckedfx]amix=inputs=3:duration=longest:dropout_transition=2,alimiter=limit=0.94[a]"
+    )
+
+
 def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root, narration_script=None,
                        target_duration=None, target_width=None, target_height=None,
                        word_timings=None):
@@ -740,16 +769,16 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
 
     bed = Path(temp_root) / "original_sfx_bed.wav"
     _make_original_audio_bed(bed, duration)
+    # Moment peak: the slow-motion beat (the middle footage beat) is where
+    # the creator reacts — dip our narration there so their voice comes
+    # through (Krishna, 10 Dec 2026).
+    peak_start = peak_end = None
+    if slowmo_beat is not None:
+        peak_start = round((slowmo_beat - 1) * (scene_duration - transition), 3)
+        peak_end = round(peak_start + scene_duration, 3)
     _run([
         "ffmpeg", "-y", "-i", str(captioned_video), "-i", str(audio_path), "-i", str(bed),
-        "-filter_complex",
-        "[0:a]volume=0.30,highpass=f=65[game_raw];"
-        f"[1:a]highpass=f=75,acompressor=threshold=-19dB:ratio=2.8:attack=12:release=150,"
-        f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur={duration:.3f},asplit=3[voice][voicekey_game][voicekey_fx];"
-        f"[2:a]volume=0.42,afade=t=in:st=0:d=0.8,afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fxraw];"
-        "[game_raw][voicekey_game]sidechaincompress=threshold=0.035:ratio=6:attack=20:release=300[duckedgame];"
-        "[fxraw][voicekey_fx]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
-        "[voice][duckedgame][duckedfx]amix=inputs=3:duration=longest:dropout_transition=2,alimiter=limit=0.94[a]",
+        "-filter_complex", final_audio_mix_filters(duration, peak_start, peak_end),
         "-map", "0:v", "-map", "[a]", "-t", f"{duration:.3f}",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
         # The loudnorm filter upsamples the voice to 192 kHz internally,

@@ -13,6 +13,7 @@ from src.shorts_edit import (
     _make_headline_png,
     _make_visual,
     _zoompan_filter,
+    final_audio_mix_filters,
     headline_overlay_filters,
     motion_preset_for_scene,
     scene_duration_for,
@@ -143,6 +144,21 @@ class MrBeastEditTests(unittest.TestCase):
         self.assertEqual(ends[-1], timeline[-1]["end_seconds"])
         for i in range(32):
             self.assertIn(f"[{i + 1}:v]", fragment)
+
+    def test_final_mix_keeps_creator_voice_audible(self):
+        # Krishna, 10 Dec 2026: the creator's voice was buried under our
+        # narration (game audio 0.30, ducked hard). The mix must keep the
+        # creator audible and let the moment peak breathe.
+        filters = final_audio_mix_filters(60.0, peak_start=30.0, peak_end=31.9)
+        self.assertIn("[0:a]volume=0.55", filters)
+        self.assertNotIn("volume=0.30", filters)
+        self.assertIn("threshold=0.06:ratio=3.5", filters)
+        self.assertIn("volume=0.45:enable='between(t,30.000,31.900)'", filters)
+        self.assertIn("[voiceout][duckedgame][duckedfx]amix", filters)
+        # No peak: no dip, the voice goes straight to the mix.
+        no_peak = final_audio_mix_filters(60.0)
+        self.assertNotIn("volume=0.45", no_peak)
+        self.assertIn("[voice][duckedgame][duckedfx]amix", no_peak)
 
     def test_timeline_requires_hook_on_scene_1_only(self):
         self.assertEqual(
