@@ -163,7 +163,42 @@ def ensure_ranked_candidates():
     return fetch_top_video.load_ranked_candidates()
 
 
-def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_score=None):
+def fetch_most_replayed(video_id, timeout_seconds=60):
+    """YouTube's most-replayed segments for a video, or None.
+
+    Runs yt-dlp --dump-json (no download) and reads the ``heatmap``
+    field — the parts where viewers stopped and watched, which is one
+    of the moment detector's signals. Bounded to ``timeout_seconds``;
+    any failure returns None and the other signals decide — the heatmap
+    is a boost, never a blocker.
+    """
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    try:
+        result = subprocess.run(
+            ["yt-dlp", "--no-check-certificates", "--dump-json",
+             "--no-download", "--no-playlist", url],
+            capture_output=True, text=True, timeout=timeout_seconds)
+    except (FileNotFoundError, subprocess.SubprocessError, OSError):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        info = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+    heatmap = info.get("heatmap") or []
+    rows = []
+    for row in heatmap:
+        try:
+            rows.append({"start": float(row.get("start_time", 0) or 0),
+                         "end": float(row.get("end_time", 0) or 0),
+                         "value": float(row.get("value", 0) or 0)})
+        except (TypeError, ValueError):
+            continue
+    return rows or None
+
+
+def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_score=None, heatmap=None):
     """Best AI-ranked moment window in a downloaded video, or None.
 
     Moment detection reuses the existing analyze/rank modules. Only the
@@ -175,7 +210,13 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_scor
     ranked window is checked in order: its transcript must be real
     speech, not song lyrics or Whisper-on-music garble (9 Dec 2026: the
     SUPER IDOL lyrics were narrated as a GTA moment). A window whose
-    transcript is unusable is skipped, not narrated.
+    transcript is unusable is skipped, not narrated. Reference copy
+    (11 Dec 2026): each surviving window must ALSO pass the most
+    powerful moment detector (refcopy.moment_confirmation — laughter /
+    surprise / sad reaction + escalation + power score); a boring moment
+    is rejected and the next ranked window is tried. ``heatmap`` is the
+    optional most-replayed data for the source video (a boost, never a
+    blocker).
     """
     total = _duration(video_path)
     if total < MIN_MOMENT_SECONDS:
@@ -225,6 +266,32 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_scor
             print(f"Moment at {start:.0f}s rejected: transcript {reason}; "
                   "trying the next ranked window.")
             continue
+        # Most powerful moment detector (Krishna, 11 Dec 2026 — the most
+        # important work): only funny / unexpected / sad-emotional moments
+        # with viewers stopping to watch. Fail-closed: a boring moment
+        # (the 11 Dec gun-store scene) is rejected here, never uploaded.
+        try:
+            from src.refcopy import (moment_confirmation,
+                                     most_replayed_boost)
+        except ImportError:
+            from refcopy import (moment_confirmation, most_replayed_boost)
+        window_scores = [
+            row for row in windows
+            if float(row["end_seconds"]) >= start
+            and float(row["start_seconds"]) <= end
+        ]
+        heat_boost = most_replayed_boost(heatmap, start, end) if heatmap else 0.0
+        confirmed, power, signals, reject_reasons = moment_confirmation(
+            top, window_segments, window_scores,
+            source_score=source_score, heatmap_boost=heat_boost)
+        if not confirmed:
+            print(f"Moment at {start:.0f}s rejected by the moment detector: "
+                  f"{'; '.join(reject_reasons)}; trying the next ranked window.")
+            continue
+        print(f"Moment confirmed at {start:.0f}s: power "
+              f"{power['power_score']:.1f}, laughter/excitement "
+              f"{power['power_laughter_excitement']:.2f}, escalation "
+              f"{power['power_escalation']:.2f}.")
         moment = dict(top)
         moment.update({
             "clip_start_seconds": round(start, 2),
@@ -236,10 +303,33 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_scor
             "transcript_excerpt": " ".join(
                 str(seg.get("text", "")).strip() for seg in window_segments
             )[:500],
+            "funny_moment_confirmed": True,
+            "moment_power_score": power["power_score"],
+            "moment_signals": signals,
+            "moment_reject_reason": "",
+            "source_height": _probe_height(video_path),
         })
         return moment
     print("No ranked window has usable speech; trying the next candidate.")
     return None
+
+
+def _probe_height(path):
+    """Video height via ffprobe, or None when it cannot be probed."""
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=height",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, timeout=60)
+    except (FileNotFoundError, subprocess.SubprocessError, OSError):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        return int(result.stdout.strip())
+    except ValueError:
+        return None
 
 
 def extract_clip(source, start, end, dest):
@@ -310,6 +400,10 @@ def build_topic(candidate, moment, fingerprint, game):
         "ai_highlight_score": moment.get("ai_highlight_score", 0),
         "viral_score": moment.get("viral_score", 0),
         "reaction_cues": cues,
+        "funny_moment_confirmed": moment.get("funny_moment_confirmed", False),
+        "moment_power_score": moment.get("moment_power_score"),
+        "moment_reject_reason": moment.get("moment_reject_reason", ""),
+        "source_height": moment.get("source_height"),
         "transcript_excerpt": excerpt,
         "transcript_usable": moment.get("transcript_usable", True),
         "transcript_reject_reason": moment.get("transcript_reject_reason", ""),
@@ -358,12 +452,17 @@ def run_main_path(audio_override=None):
         video_path = fetch_top_video.download_candidate(candidate)
         if video_path is None:
             continue
+        # Most-replayed data for this video only (a boost for the moment
+        # detector — where viewers stopped and watched). Bounded, and a
+        # failure just means no boost, never a blocker.
+        heatmap = fetch_most_replayed(video_id)
         moment = None
         clip_path = None
         try:
             moment = detect_top_moment(
                 video_path,
-                source_score=candidate.get("audience_response_score"))
+                source_score=candidate.get("audience_response_score"),
+                heatmap=heatmap)
             if moment is None:
                 print(f"No usable moment detected in {video_id}; trying the next candidate.")
                 continue
@@ -392,13 +491,31 @@ def run_main_path(audio_override=None):
             print(f"Skipping {video_id}: this moment was already handled; trying the next candidate.")
             continue
         topic = build_topic(candidate, moment, fingerprint, game_for_creator(creator))
-        script = pipeline.build_script(topic)
+        # Reference copy (11 Dec 2026 FINAL): ZERO AI narration. The
+        # video's words are the creator's own — the transcript of the
+        # clip itself — not a generated script. Any --audio override is
+        # ignored for the same reason (the daily Short carries no AI
+        # voice at all).
         if audio_override is not None:
-            audio_path = audio_override
+            print("Reference copy: --audio override ignored — the daily "
+                  "Short carries no AI narration.", flush=True)
+        script = moment.get("transcript_excerpt", "") or topic.get("transcript_excerpt", "")
+        # Two-part layout: detect the creator's facecam in the clip
+        # (face on top, gameplay below). None means no facecam — the
+        # gameplay fills the frame and none is invented.
+        facecam_box = None
+        try:
+            from src.refcopy import detect_facecam_box
+        except ImportError:
+            from refcopy import detect_facecam_box
+        try:
+            facecam_box = detect_facecam_box(clip_path)
+        except Exception as exc:
+            print(f"Facecam detection failed ({exc}); using full-frame gameplay.")
+        if facecam_box:
+            print(f"Facecam detected: {facecam_box}", flush=True)
         else:
-            audio_path = pipeline.OUT / "voice.mp3"
-            pipeline.OUT.mkdir(parents=True, exist_ok=True)
-            generate_narration(script, audio_path)
+            print("No facecam detected — gameplay fills the frame.", flush=True)
         gameplay_clip = {
             "path": clip_path,
             "start_seconds": 0.0,
@@ -414,10 +531,11 @@ def run_main_path(audio_override=None):
             "No written reuse permission is recorded for this video."
         )
         print("Rendering Short (32-beat edit + QC)...", flush=True)
-        pipeline.render(topic, script, audio_path,
+        pipeline.render(topic, script, None,
                         gameplay_clips=[gameplay_clip], footage_note=footage_note,
                         target_duration_seconds=float(
-                            moment["clip_end_seconds"] - moment["clip_start_seconds"]))
+                            moment["clip_end_seconds"] - moment["clip_start_seconds"]),
+                        facecam_box=facecam_box)
 
         print("Render done, QC passed.", flush=True)
         print("Uploading to YouTube (scheduled 22:00 IST)...", flush=True)

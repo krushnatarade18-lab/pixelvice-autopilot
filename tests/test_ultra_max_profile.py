@@ -88,8 +88,21 @@ class NativeResolutionTest(unittest.TestCase):
     def test_720p_source_is_never_upscaled(self):
         self.assertEqual(native_render_resolution(_probe(720, 1280)), (720, 1280))
 
-    def test_horizontal_source_is_cropped_not_upscaled(self):
-        self.assertEqual(native_render_resolution(_probe(1920, 1080)), (606, 1080))
+    def test_horizontal_source_without_facecam_is_720x1280(self):
+        # Reference copy (11 Dec 2026): a full-frame 1080x1920 crop of a
+        # 1080p landscape source would be a 1.78x fake upscale of the
+        # height — without a facecam the Short renders at 720x1280.
+        self.assertEqual(native_render_resolution(_probe(1920, 1080)), (720, 1280))
+
+    def test_horizontal_source_with_facecam_is_1080x1920(self):
+        # With a facecam the two-part layout (face on top, game below)
+        # fills 1080x1920 natively — no upscale, no crop.
+        self.assertEqual(
+            native_render_resolution(_probe(1920, 1080), facecam=True), (1080, 1920))
+
+    def test_360p_source_is_rejected_not_rendered(self):
+        with self.assertRaises(ValueError):
+            native_render_resolution(_probe(640, 360))
 
     def test_no_video_stream_defaults_to_1080x1920(self):
         self.assertEqual(native_render_resolution({"streams": []}), (1080, 1920))
@@ -133,10 +146,14 @@ class WordCaptionFilterTest(unittest.TestCase):
             capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_words_are_centered_and_boxed(self):
+    def test_words_are_centered_near_top_without_box(self):
+        # Reference copy (11 Dec 2026, item 4a): small white auto-style
+        # captions near the TOP, plain white with a thin outline and NO
+        # background box — the old bottom-boxed MrBeast style is gone.
         filters = word_caption_filters(self.words, 1080, 1920)
         self.assertIn("x=(w-text_w)/2", filters)
-        self.assertIn("box=1", filters)
+        self.assertNotIn("box=1", filters)
+        self.assertIn("y=153", filters)
 
     def test_no_words_means_no_filters(self):
         self.assertEqual(word_caption_filters([], 1080, 1920), "")

@@ -285,17 +285,36 @@ def _bed_events(duration, scene_count=BEAT_COUNT):
     return sorted(events)
 
 
-def _make_original_audio_bed(path, duration, scene_count=BEAT_COUNT):
-    # Synthesised original low-volume pulse, louder whooshes on scene cuts
-    # and harder impact hits every 5 seconds. No external audio files.
+def _make_rising_audio_bed(path, duration, scene_count=BEAT_COUNT):
+    """Fast, urgent, RISING music bed (reference copy, 11 Dec 2026).
+
+    Like the reference's Vivaldi Presto: fast 16th-note arpeggio strings
+    that climb in pitch and grow louder with the escalation, so a menu
+    screen (or a quiet moment) still feels tense and triumphant. No
+    external audio files — synthesised. Cut-aligned whooshes and 5 s
+    impact hits are kept from the old bed. The amplitude ramps 0.5x ->
+    1.0x and the arpeggio base frequency doubles across the duration.
+    """
     sample_rate = 22050
     frames = max(1, int(sample_rate * duration))
     rng = random.Random(4107)
     scene_duration = duration / max(1, scene_count)
+    # A-minor arpeggio, 16th notes at ~140 BPM, rising with the moment.
+    note_ratios = (1.0, 1.189, 1.414, 2.0, 1.414, 1.189)
+    note_duration = 60.0 / 140.0 / 4.0
     samples = []
     for n in range(frames):
         t = n / sample_rate
-        bed = 0.035 * math.sin(2 * math.pi * 55 * t) + 0.018 * math.sin(2 * math.pi * 82.4 * t)
+        rise = t / max(duration, 0.01)
+        amp = 0.5 + 0.5 * rise
+        base_freq = 220.0 * (2.0 ** rise)
+        note_index = int(t / note_duration) % len(note_ratios)
+        freq = base_freq * note_ratios[note_index]
+        note_phase = (t % note_duration) / note_duration
+        pluck = math.exp(-note_phase * 4.0)
+        bed = amp * 0.10 * math.sin(2 * math.pi * freq * t) * pluck
+        bed += amp * 0.04 * math.sin(2 * math.pi * freq * 2 * t) * pluck
+        bed += 0.030 * math.sin(2 * math.pi * 55 * t) + 0.015 * math.sin(2 * math.pi * 82.4 * t)
         beat_phase = t % 0.5
         bed += 0.012 * math.sin(2 * math.pi * 110 * t) * max(0.0, 1.0 - beat_phase / 0.16)
         # Louder whoosh right on each scene cut.
@@ -317,6 +336,11 @@ def _make_original_audio_bed(path, duration, scene_count=BEAT_COUNT):
         wav.writeframes(b"".join(samples))
 
 
+# Legacy name (the old bed was flat; the reference copy uses the rising
+# bed above). Kept so older callers keep working.
+_make_original_audio_bed = _make_rising_audio_bed
+
+
 def probe_video_source(path):
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
@@ -326,41 +350,32 @@ def probe_video_source(path):
     return json.loads(result.stdout)
 
 
-def native_render_resolution(media_info, max_width=1080, max_height=1920):
+def native_render_resolution(media_info, max_width=1080, max_height=1920,
+                             facecam=False, strict=True):
     """Render resolution from the source's native resolution.
 
-    ULTRA MAX profile: render at 1080x1920, 60 fps — but never upscale
-    above the source. A 4K source downscales to 1080 (stays sharp); a
-    720p source renders at its native size (e.g. 720x1280). Vertical
-    sources keep their size (capped at 1080x1920); horizontal sources are
-    cropped to vertical at the source height. Dimensions are even
+    Reference copy (Krishna, 11 Dec 2026): the Short is 1080x1920 60fps
+    like the reference — NEVER below 720x1280, and NEVER a centre
+    vertical crop of a landscape frame (that is what produced the
+    202x360 disaster: a 640x360 live VOD cropped to 202x360).
+
+    - Vertical sources keep native size, capped at 1080x1920.
+    - Landscape 1080p+ WITH a facecam: 1080x1920 (two-part composite —
+      facecam on top, gameplay below).
+    - Landscape 1080p+ WITHOUT a facecam: 720x1280 (a full-frame
+      1080x1920 crop would be a 1.78x fake upscale of the height).
+    - Landscape 720p: 720x1280. 4K landscape: 1080x1920 (native).
+    - Below 720p: raises ValueError when ``strict`` — the quality gate
+      rejects the source instead of rendering a blurry Short. When
+      ``strict`` is False (manual / smoke / user-clip paths), the old
+      native vertical strip is returned. Dimensions are even
     (x264 requires it). Returns (width, height).
     """
-    video = next(
-        (row for row in (media_info.get("streams", []) or [])
-         if row.get("codec_type") == "video"),
-        None,
-    )
-    if not video:
-        return (W, H)
     try:
-        source_w = int(video.get("width") or 0)
-        source_h = int(video.get("height") or 0)
-    except (TypeError, ValueError):
-        return (W, H)
-    if source_w <= 0 or source_h <= 0:
-        return (W, H)
-    if source_h >= source_w:
-        # Vertical: keep native size, capped at max_width x max_height.
-        scale = min(1.0, max_width / source_w, max_height / source_h)
-        target_h = int(source_h * scale) // 2 * 2
-        target_w = int(source_w * scale) // 2 * 2
-    else:
-        # Horizontal: crop to vertical at the source height (capped at
-        # max_height); the width follows the 9:16 frame.
-        target_h = min(source_h, max_height) // 2 * 2
-        target_w = int(target_h * 9 / 16) // 2 * 2
-    return (max(2, target_w), max(2, target_h))
+        from .refcopy import render_resolution_for_source
+    except ImportError:
+        from refcopy import render_resolution_for_source
+    return render_resolution_for_source(media_info, facecam=facecam, strict=strict)
 
 
 def validate_gameplay_source(clip, media_info=None):
@@ -413,18 +428,64 @@ def _drawtext_escape(text):
             .replace(":", "\\:").replace("%", "\\%"))
 
 
-def word_caption_filters(word_timings, width, height):
-    """drawtext filters for word-by-word kinetic captions.
+def big_word_filters(emphasis_words, width, height):
+    """BIG bold white words with thick black outline, centre-screen.
 
-    One filter per word, enabled only while the word is spoken (held
-    briefly into the gap so the caption never flickers). The current word
-    is big, white, boxed — the MrBeast-style kinetic caption.
+    Reference copy (11 Dec 2026, item 4b — Krishna emphasized this
+    again 11 Dec 23:29 IST, "same-to-same"): like "LET", "#1 VICTORY
+    ROYALE", "UP TWICE", "OH" — the spoken emphasis words, big enough
+    to carry the video even on mute. No background box (the reference
+    has none — just the thick outline). The words are vertically
+    centred on the middle of the screen, and long phrases shrink so
+    they fit the frame width instead of running off the edge (a bold
+    caps word averages ~0.62 em wide). ``emphasis_words`` is a list of
+    {word, start, end} from src.refcopy.emphasis_words.
+    """
+    if not emphasis_words:
+        return ""
+    font = _caption_font()
+    max_fontsize = max(90, int(height * 0.10))
+    max_text_w = int(width * 0.95)
+    parts = []
+    for word in emphasis_words:
+        start = float(word["start"])
+        end = float(word["end"])
+        if end <= start:
+            end = start + 0.3
+        text = _drawtext_escape(str(word["word"]).upper())
+        fontsize = max_fontsize
+        while fontsize > 40 and len(text) * 0.62 * fontsize > max_text_w:
+            fontsize = int(fontsize * 0.85)
+        y = int(height * 0.5 - fontsize / 2)
+        parts.append(
+            f"drawtext=fontfile={font}:text='{text}':fontsize={fontsize}:"
+            f"fontcolor=white:borderw=8:bordercolor=black:"
+            f"x=(w-text_w)/2:y={y}:enable='between(t,{start:.3f},{end + 0.35:.3f})'"
+        )
+    return ",".join(parts)
+
+
+def word_caption_filters(word_timings, width, height, facecam_zone_h=0):
+    """Small white auto-style word captions near the TOP.
+
+    Reference copy (11 Dec 2026, item 4a — Krishna emphasized this
+    again 11 Dec 23:29 IST, "same-to-same"): plain word-by-word
+    captions, white with a thin black outline and NO background box,
+    about a third the size of the BIG words, sitting near the top —
+    just below the facecam zone when the two-part layout is on, near
+    the top edge otherwise. One filter per word, enabled only while
+    the word is spoken (held briefly into the gap so the caption never
+    flickers). This replaces the old bottom-boxed MrBeast-style
+    captions (10 Dec), which the reference-copy order supersedes.
     """
     if not word_timings:
         return ""
     font = _caption_font()
-    fontsize = max(40, int(height * 0.055))
-    y = int(height * 0.80)
+    fontsize = max(36, int(height * 0.032))
+    if facecam_zone_h:
+        y = int(facecam_zone_h + height * 0.02)
+    else:
+        y = int(height * 0.08)
     parts = []
     for index, word in enumerate(word_timings):
         start = float(word["start"])
@@ -436,14 +497,13 @@ def word_caption_filters(word_timings, width, height):
         text = _drawtext_escape(word["word"])
         parts.append(
             f"drawtext=fontfile={font}:text='{text}':fontsize={fontsize}:"
-            f"fontcolor=white:borderw=3:bordercolor=black:"
-            f"box=1:boxcolor=black@0.55:boxborderw=24:"
+            f"fontcolor=white:borderw=2:bordercolor=black:"
             f"x=(w-text_w)/2:y={y}:enable='between(t,{start:.3f},{end:.3f})'"
         )
     return ",".join(parts)
 
 
-def headline_overlay_filters(timeline, headline_paths):
+def headline_overlay_filters(timeline, headline_paths, base_label="0:v"):
     """filter_complex fragment overlaying per-scene headline PNGs after the xfade.
 
     ``timeline`` is the edit-timeline scene list (start_seconds per scene);
@@ -454,13 +514,15 @@ def headline_overlay_filters(timeline, headline_paths):
     baked-in HUD — but the windows never overlap, so two headlines can
     never be on screen at once. The 10 Dec 2026 ghosting (old + new
     headline both visible during the 0.25 s xfade) is impossible by
-    construction. Returns (filter_string, final_label); ("", "0:v") when
+    construction. ``base_label`` is the video label the first overlay
+    starts from (usually "0:v"; the facecam-border overlay when one is
+    present). Returns (filter_string, final_label); ("", "0:v") when
     there is nothing to overlay.
     """
     if not timeline or not headline_paths:
-        return "", "0:v"
+        return "", base_label
     parts = []
-    prev = "0:v"
+    prev = base_label
     for i, (row, _path) in enumerate(zip(timeline, headline_paths)):
         start = float(row["start_seconds"])
         if i + 1 < len(timeline):
@@ -590,8 +652,109 @@ def final_audio_mix_filters(duration, peak_start=None, peak_end=None,
         f"[2:a]volume=0.42,afade=t=in:st=0:d=0.8,afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fxraw];"
         "[game_raw][voicekey_game]sidechaincompress=threshold=0.06:ratio=3.5:attack=20:release=300[duckedgame];"
         "[fxraw][voicekey_fx]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
-        f"{voice_chain}[{voice_label}][duckedgame][duckedfx]amix=inputs=3:duration=first:dropout_transition=2,alimiter=limit=0.94[a]"
+        # amix normalize=0: the default normalize=1 divides the sum by
+        # the number of inputs (3) — a -9.5 dB cut that made run #44
+        # measure -25 LUFS. The voice is already loudnormed to -16; the
+        # mix must not re-attenuate it.
+        f"{voice_chain}[{voice_label}][duckedgame][duckedfx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.94[a]"
     )
+
+
+def final_audio_mix_filters_narration_free(duration, loudnorm_measured=None):
+    """filter_complex for the final mix with ZERO AI narration.
+
+    Reference copy (Krishna, 11 Dec 2026, FINAL): the AI voice is
+    completely removed — it made the video totally bad. Only the
+    creator's real voice + reactions + game audio (input 0, the
+    assembled video's own audio) plus the rising music/SFX bed
+    (input 1). The creator audio is loudnormed in linear mode (measured
+    first, never single-pass) and the bed is ducked under it. amix uses
+    duration=first so the mix never waits on a straggler EOF.
+    """
+    if loudnorm_measured:
+        loudnorm_filter = (
+            "loudnorm=I=-16:TP=-1.5:LRA=11:"
+            f"measured_I={loudnorm_measured['input_i']}:"
+            f"measured_TP={loudnorm_measured['input_tp']}:"
+            f"measured_LRA={loudnorm_measured['input_lra']}:"
+            f"measured_thresh={loudnorm_measured['input_thresh']}:"
+            f"offset={loudnorm_measured['target_offset']}:linear=true,"
+        )
+    else:
+        loudnorm_filter = ""
+    # VOICE ENHANCER (Krishna, 11 Dec 2026, FINAL): the creator's voice
+    # must be VERY LOUD, big and clearly understandable — sitting above
+    # the game audio and the music bed, never buried under them. The
+    # chain: noise reduction (afftdn) -> clarity/presence EQ (+4 dB at
+    # 3 kHz, mud cut at 200 Hz) -> compressor (evens quiet and loud
+    # words) -> linear loudnorm -> limiter at the mix output. The clip's
+    # audio is one mixed stream (voice + game together), so the presence
+    # boost lifts the voice band above the game rumble; the bed is
+    # sidechain-ducked under the voice.
+    voice_enhancer = (
+        "highpass=f=80,afftdn=nr=12:nf=-30,"
+        "equalizer=f=3000:width_type=o:width=1.5:g=4,"
+        "equalizer=f=200:width_type=o:width=1:g=-3,"
+        "acompressor=threshold=-18dB:ratio=4:attack=5:release=100,"
+    )
+    # Explicit asplit (the narration-mode mix already does this):
+    # feeding [main] to BOTH the sidechaincompress and the amix without
+    # a split cost ~15 dB in the 11 Dec verification render (the mix
+    # measured -36.96 LUFS with the main chain alone at -16.22). The
+    # voice key drives the ducking; the clean copy goes to the mix.
+    # amix normalize=0: the default divides by the input count (-6 dB
+    # for 2 inputs) — the voice is already loudnormed to -16 and must
+    # not be re-attenuated (run #44's -25 LUFS had the same cause).
+    return (
+        "[0:a]" + voice_enhancer +
+        f"{loudnorm_filter}apad=whole_dur={duration:.3f},asplit=2[main][mainkey];"
+        f"[1:a]volume=0.38,afade=t=in:st=0:d=0.8,"
+        f"afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fxraw];"
+        "[fxraw][mainkey]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
+        "[main][duckedfx]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.94[a]"
+    )
+
+
+def apply_loudness_target(path, target_i=-14.0, timeout=FFMPEG_MEASURE_TIMEOUT):
+    """Bring a finished MP4's integrated loudness to ~``target_i`` LUFS.
+
+    The 11 Dec video measured -25.21 LUFS (way too quiet) even though
+    the voice chain had linear loudnorm — the mix of several inputs
+    drifts the final level. So the finished file is measured once and,
+    when it is more than 0.5 LUFS off target, a plain gain (+ limiter)
+    is applied and the audio re-encoded (video copied, bounded call).
+    Returns the final integrated LUFS, or None when it could not be
+    measured (with a warning — the QC loudness check then decides).
+    """
+    path = Path(path)
+    measured = measure_loudnorm(path, target_i=target_i)
+    if measured is None:
+        print("Final loudness could not be measured; leaving the mix as-is.", flush=True)
+        return None
+    try:
+        input_i = float(measured["input_i"])
+    except (TypeError, ValueError):
+        print("Final loudness unreadable; leaving the mix as-is.", flush=True)
+        return None
+    gain = float(target_i) - input_i
+    if abs(gain) < 0.5:
+        return round(input_i, 2)
+    gain = max(-12.0, min(12.0, gain))
+    print(f"Final loudness {input_i:.2f} LUFS; applying {gain:+.2f} dB to reach "
+          f"{target_i:.1f} LUFS.", flush=True)
+    tmp = path.with_suffix(".loud.mp4")
+    try:
+        _run(["ffmpeg", "-y", "-i", str(path),
+              "-map", "0:v", "-map", "0:a",
+              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.94",
+              "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+              "-ar", "48000", "-ac", "2", str(tmp)],
+             timeout=timeout, label="loudness target")
+    except (RuntimeError, subprocess.CalledProcessError) as exc:
+        print(f"Loudness correction failed ({exc}); leaving the mix as-is.", flush=True)
+        return round(input_i, 2)
+    tmp.replace(path)
+    return round(input_i + gain, 2)
 
 
 def _layout_for(duration, distinct_window, footage_beats, beat_count=BEAT_COUNT):
@@ -652,7 +815,7 @@ def _original_mode_for(duration, distinct_window, beat_count=BEAT_COUNT, has_gam
 
 
 def caption_pass_command(assembled_video, headline_paths, chain, out_label,
-                         captioned_video, duration):
+                         captioned_video, duration, extra_loop_inputs=None):
     """ffmpeg command for the headline-overlay + word-caption pass.
 
     The headline PNGs are ``-loop 1`` inputs: they never send EOF. Without
@@ -662,11 +825,16 @@ def caption_pass_command(assembled_video, headline_paths, chain, out_label,
     was already 52.6 s long when killed). The ``-t`` bounds the output to
     the video duration, so the pass always ends; the segment renders and
     the final mix already carry their own ``-t``. ``duration`` is the
-    Short's target length in seconds.
+    Short's target length in seconds. Extra loop inputs (e.g. the
+    facecam border PNG) are appended after the headline PNGs, so their
+    input index is 1 + len(headline_paths) + position within
+    ``extra_loop_inputs``.
     """
     inputs = ["-i", str(assembled_video)]
     for headline_png in headline_paths:
         inputs += ["-loop", "1", "-i", str(headline_png)]
+    for extra in extra_loop_inputs or []:
+        inputs += ["-loop", "1", "-i", str(extra)]
     return (["ffmpeg", "-y"] + inputs + [
         "-filter_complex", chain,
         "-map", f"[{out_label}]", "-map", "0:a",
@@ -675,9 +843,71 @@ def caption_pass_command(assembled_video, headline_paths, chain, out_label,
         "-c:a", "copy", str(captioned_video)])
 
 
-def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root, narration_script=None,
+def _make_facecam_mask(path, width, zone_h):
+    """RGBA rounded-rect mask for the facecam zone (alpha = opaque).
+
+    Used with alphamerge to round the facecam video's corners, like the
+    reference's rounded facecam box.
+    """
+    img = Image.new("RGBA", (int(width), int(zone_h)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((6, 6, int(width) - 6, int(zone_h) - 6), radius=36,
+                        fill=(255, 255, 255, 255))
+    img.save(path)
+
+
+def _make_facecam_border(path, width, height, zone_h):
+    """Transparent full-frame PNG with the glowing orange facecam border.
+
+    Like the reference: the facecam box at the top carries a glowing
+    orange/yellow border. Overlaid for the whole video in the caption
+    pass (one -loop 1 input, bounded by the pass's -t).
+    """
+    img = Image.new("RGBA", (int(width), int(height)), (0, 0, 0, 0))
+    glow = Image.new("RGBA", (int(width), int(height)), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.rounded_rectangle((4, 4, int(width) - 4, int(zone_h) - 4), radius=40,
+                         outline=(255, 176, 58, 255), width=14)
+    glow = glow.filter(ImageFilter.GaussianBlur(12))
+    img = Image.alpha_composite(img, glow)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((10, 10, int(width) - 10, int(zone_h) - 10), radius=36,
+                        outline=(255, 176, 58, 255), width=8)
+    img.save(path)
+
+
+def premium_grade_filters(face=False):
+    """Permanent premium filters (Krishna, 11 Dec 2026 FINAL, item 12).
+
+    Applied to EVERY video, on every segment, in one pass (no extra
+    encode generation):
+    (1) "4K" upscale + sharpen — the scale step uses lanczos (set at the
+        scale= call) and this chain ends with an unsharp mask.
+    (2) Face detail/clarity — hqdn3d denoise (smooth skin, less
+        compression noise) + sharpening, so the creator's face reaction
+        is crystal clear. Stronger on the facecam stream, lighter on
+        gameplay; the face grade is gentler on colour so skin stays
+        natural.
+    (3) Premium colour grade — richer saturation and contrast (eq) plus
+        a warm cinematic colour balance.
+    (4) Contrast-adaptive sharpening (cas) — a subtle clarity boost
+        that crisps edges without the halos of a plain unsharp.
+    Order: denoise first (never sharpen noise), then grade, then cas,
+    then unsharp, then vignette. Honest limit: these ENHANCE a good
+    source — they cannot create real 4K detail from a 360p source, which
+    is why the >=720p quality gate (refcopy) rejects low-res sources.
+    """
+    if face:
+        return ("hqdn3d=2:2:4:4,eq=contrast=1.06:saturation=1.12:gamma=0.99,"
+                "cas=0.4,unsharp=5:5:0.7")
+    return ("hqdn3d=1.5:1.5:3:3,eq=contrast=1.14:saturation=1.32:gamma=0.97,"
+            "colorbalance=rs=0.04:gs=0.00:bs=-0.03,"
+            "cas=0.6,unsharp=5:5:0.55,vignette=PI/6")
+
+
+def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=None, temp_root=None, narration_script=None,
                        target_duration=None, target_width=None, target_height=None,
-                       word_timings=None):
+                       word_timings=None, facecam_box=None):
     """Render the 32-beat Short.
 
     ULTRA MAX profile (9 Dec 2026): 60 s, 1080x1920, 60 fps.
@@ -696,17 +926,30 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     - Speed ramp: the beat holding the moment peak plays at 2/3 speed
       with minterpolate smoothing.
     - Word captions: ``word_timings`` (Whisper word timestamps of the
-      narration) are burned in as kinetic word-by-word captions.
+      CREATOR's speech in the reference copy) are burned in as kinetic
+      word-by-word captions, plus BIG emphasis words.
+    - Narration: ``audio_path`` is None in the reference copy — ZERO AI
+      narration (Krishna, 11 Dec 2026 FINAL). Only the creator's real
+      voice + reactions + game audio + the rising music bed. A narration
+      path is only for the legacy manual/smoke path.
+    - Two-part layout: when ``facecam_box`` is given (landscape source),
+      the creator's facecam is composited on top and the gameplay below
+      — never a centre vertical crop.
     """
     Path(temp_root).mkdir(parents=True, exist_ok=True)
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     width = int(target_width) if target_width else W
     height = int(target_height) if target_height else H
-    duration_probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
-        check=True, capture_output=True, text=True, timeout=FFPROBE_TIMEOUT
-    )
-    narration_seconds = float(duration_probe.stdout.strip())
+    if audio_path is not None:
+        duration_probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
+            check=True, capture_output=True, text=True, timeout=FFPROBE_TIMEOUT
+        )
+        narration_seconds = float(duration_probe.stdout.strip())
+    elif target_duration is not None:
+        narration_seconds = float(target_duration)
+    else:
+        raise ValueError("Render needs a narration audio or a target duration.")
     if target_duration is not None:
         duration = float(target_duration)
         if not 15.0 <= duration <= 180.0:
@@ -764,6 +1007,39 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     if footage_indices:
         middle = (len(beats) + 1) / 2
         slowmo_beat = min(footage_indices, key=lambda i: abs(i - middle))
+    # Two-part layout (Krishna, 11 Dec 2026): when a facecam box was
+    # detected in a landscape source, the Short is facecam-on-top +
+    # gameplay-below — never a centre vertical crop (which loses the
+    # facecam or the game). The mask rounds the facecam's corners and
+    # the border PNG draws the glowing orange frame; both are built once
+    # per render. Without a facecam, gameplay fills the frame.
+    two_part = False
+    facecam_zone_h = 0
+    facecam_mask_path = None
+    facecam_border_path = None
+    source_dims = (0, 0)
+    if facecam_box and gameplay_clips:
+        first_info = source_media_info[id(gameplay_clips[0])]
+        first_video = next(
+            (row for row in first_info.get("streams", [])
+             if row.get("codec_type") == "video"), None)
+        if first_video:
+            try:
+                source_dims = (int(first_video.get("width") or 0),
+                               int(first_video.get("height") or 0))
+            except (TypeError, ValueError):
+                source_dims = (0, 0)
+        if source_dims[0] > source_dims[1] > 0:
+            two_part = True
+            try:
+                from .refcopy import facecam_zone_height as _facecam_zone_height
+            except ImportError:
+                from refcopy import facecam_zone_height as _facecam_zone_height
+            facecam_zone_h = _facecam_zone_height(height)
+            facecam_mask_path = Path(temp_root) / "facecam_mask.png"
+            facecam_border_path = Path(temp_root) / "facecam_border.png"
+            _make_facecam_mask(facecam_mask_path, width, facecam_zone_h)
+            _make_facecam_border(facecam_border_path, width, height, facecam_zone_h)
     segment_paths = []
     headline_paths = []
     timeline = []
@@ -804,16 +1080,22 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
                 stream.get("codec_type") == "audio"
                 for stream in source_media_info[id(clip)].get("streams", [])
             )
+            # Input indices: 0 = source, 1 = visual PNG. Two-part adds
+            # 2 = facecam mask; the silent-audio lavfi source goes after.
+            audio_input = 2
             cmd = [
                 "ffmpeg", "-y", "-ss", f"{source_seek:.3f}", "-t", f"{source_duration:.3f}",
                 "-i", str(clip["path"]),
                 "-loop", "1", "-framerate", str(FPS), "-i", str(visual),
             ]
+            if two_part:
+                cmd += ["-loop", "1", "-i", str(facecam_mask_path)]
+                audio_input = 3
             if not has_source_audio:
                 cmd += ["-f", "lavfi", "-t", f"{scene_duration:.3f}", "-i",
                         "anullsrc=channel_layout=stereo:sample_rate=48000"]
                 audio_filter = (
-                    f"[2:a]atrim=duration={scene_duration:.3f},"
+                    f"[{audio_input}:a]atrim=duration={scene_duration:.3f},"
                     "asetpts=PTS-STARTPTS[seg_audio];"
                 )
             else:
@@ -823,17 +1105,48 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
                     f"{tempo}aresample=48000,aformat=channel_layouts=stereo,volume=0.35,"
                     f"apad=whole_dur={scene_duration:.3f}[seg_audio];"
                 )
+            slowmo = (f"setpts={SLOWMO_FACTOR}*PTS,minterpolate=fps={FPS}:mi_mode=mci:me_mode=bidir:vsbmc=1,"
+                      if is_slowmo else "")
+            if two_part:
+                # Two-part layout: facecam on top (rounded, glowing
+                # border drawn later in the caption pass), gameplay
+                # below — cropped to dodge the facecam side, never a
+                # centre vertical crop.
+                game_zone_h = height - facecam_zone_h
+                try:
+                    from .refcopy import gameplay_crop_for_facecam as _crop_for_facecam
+                except ImportError:
+                    from refcopy import gameplay_crop_for_facecam as _crop_for_facecam
+                margin_w, margin_h = int(width * 1.3), int(game_zone_h * 1.3)
+                crop_x, crop_y, scaled_w, scaled_h = _crop_for_facecam(
+                    source_dims[0], source_dims[1], margin_w, margin_h, facecam_box)
+                fx, fy = int(facecam_box["x"]), int(facecam_box["y"])
+                fw, fh = int(facecam_box["w"]), int(facecam_box["h"])
+                video_filter = (
+                    f"[0:v]split=2[facesrc][gamesrc];"
+                    f"[facesrc]crop={fw}:{fh}:{fx}:{fy},scale={width}:{facecam_zone_h}:flags=lanczos,"f"{premium_grade_filters(face=True)},setsar=1,format=rgba[face_scaled];"
+                    f"[face_scaled][2:v]alphamerge[face_r];"
+                    f"[gamesrc]scale={scaled_w}:{scaled_h}:flags=lanczos,crop={margin_w}:{margin_h}:{crop_x}:{crop_y},fps={FPS},"
+                    + slowmo
+                    + f"{_zoompan_filter(index, width, game_zone_h, frames=frames)},"
+                    f"{premium_grade_filters()},setsar=1[game];"
+                    "[face_r][game]vstack=inputs=2[stacked];"
+                    "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
+                    "[stacked][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
+                )
+            else:
+                video_filter = (
+                    f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},fps={FPS},"
+                    + slowmo
+                    + f"{_zoompan_filter(index, width, height, frames=frames)},"
+                    f"{premium_grade_filters()},setsar=1[base];"
+                    "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
+                    "[base][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
+                )
             cmd += [
                 "-t", f"{scene_duration:.3f}",
                 "-filter_complex",
-                f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps={FPS},"
-                + (f"setpts={SLOWMO_FACTOR}*PTS,minterpolate=fps={FPS}:mi_mode=mci:me_mode=bidir:vsbmc=1,"
-                   if is_slowmo else "")
-                + f"{_zoompan_filter(index, width, height, frames=frames)},"
-                "eq=contrast=1.12:saturation=1.28:gamma=0.98,unsharp=5:5:0.55,vignette=PI/6,setsar=1[base];"
-                "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
-                "[base][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
-                + audio_filter.rstrip(";"),
+                video_filter + audio_filter.rstrip(";"),
                 "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS), "-t", f"{scene_duration:.3f}",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
                 "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
@@ -844,8 +1157,8 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
                 "-f", "lavfi", "-t", f"{scene_duration:.3f}", "-i",
                 "anullsrc=channel_layout=stereo:sample_rate=48000",
                 "-t", f"{scene_duration:.3f}", "-filter_complex",
-                f"[0:v]scale={int(width * 1.1) // 2 * 2}:{int(height * 1.1) // 2 * 2},{_zoompan_filter(index, width, height, frames=frames)},"
-                "eq=contrast=1.14:saturation=1.36:gamma=0.98,unsharp=5:5:0.6,vignette=PI/6,setsar=1,format=yuv420p[v];"
+                f"[0:v]scale={int(width * 1.1) // 2 * 2}:{int(height * 1.1) // 2 * 2}:flags=lanczos,{_zoompan_filter(index, width, height, frames=frames)},"
+                f"{premium_grade_filters()},setsar=1,format=yuv420p[v];"
                 f"[1:a]atrim=duration={scene_duration:.3f},asetpts=PTS-STARTPTS[seg_audio]",
                 "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS),
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
@@ -946,66 +1259,124 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     # Headlines + word captions, applied AFTER the xfade (ULTRA MAX fix,
     # 10 Dec 2026): text is never baked into the segments, so the old and
     # new headline cannot cross-dissolve into each other during the 0.25 s
-    # transition. One pass does both overlays and captions, so there is no
-    # extra encode generation.
+    # transition. One pass does everything — the glowing facecam border,
+    # the headline overlays, the BIG emphasis words (reference copy:
+    # large bold white words with a thick black outline, centre-screen)
+    # and the small word-by-word captions — so there is no extra encode
+    # generation. In original mode there are no headline PNGs, so the
+    # pass is driven by the border and the caption layers.
     captioned_video = assembled_video
-    overlay_fragment, overlay_label = headline_overlay_filters(timeline, headline_paths)
-    caption_filters = word_caption_filters(word_timings, width, height) if word_timings else ""
-    if overlay_fragment and caption_filters:
-        chain = overlay_fragment + f";[{overlay_label}]{caption_filters}[vout]"
+    chain_parts = []
+    base_label = "0:v"
+    extra_loop_inputs = []
+    if two_part and facecam_border_path is not None:
+        border_index = 1 + len(headline_paths)
+        extra_loop_inputs.append(facecam_border_path)
+        chain_parts.append(
+            f"[{border_index}:v]format=rgba[borderimg];"
+            f"[{base_label}][borderimg]overlay=0:0[bordered]")
+        base_label = "bordered"
+    overlay_fragment, overlay_label = headline_overlay_filters(
+        timeline, headline_paths, base_label=base_label)
+    if overlay_fragment:
+        chain_parts.append(overlay_fragment)
+        base_label = overlay_label
+    try:
+        from .refcopy import emphasis_words as _emphasis_words
+    except ImportError:
+        from refcopy import emphasis_words as _emphasis_words
+    emphasis = _emphasis_words(
+        word_timings or [], topic.get("title", ""),
+        " ".join(word.get("word", "") for word in (word_timings or [])))
+    big_filters = big_word_filters(emphasis, width, height) if emphasis else ""
+    caption_filters = word_caption_filters(
+        word_timings, width, height,
+        facecam_zone_h=(facecam_zone_h if two_part else 0)) if word_timings else ""
+    if big_filters and caption_filters:
+        chain_parts.append(f"[{base_label}]{big_filters},{caption_filters}[vout]")
         out_label = "vout"
-    elif overlay_fragment:
-        chain = overlay_fragment
-        out_label = overlay_label
+    elif big_filters:
+        chain_parts.append(f"[{base_label}]{big_filters}[vout]")
+        out_label = "vout"
     elif caption_filters:
-        chain = f"[0:v]{caption_filters}[vout]"
+        chain_parts.append(f"[{base_label}]{caption_filters}[vout]")
         out_label = "vout"
     else:
-        chain = ""
-    if chain:
+        out_label = base_label
+    if chain_parts:
         captioned_video = Path(temp_root) / "captioned_video.mp4"
-        print("Applying headline overlays + word captions...", flush=True)
-        _run(caption_pass_command(assembled_video, headline_paths, chain,
-                                  out_label, captioned_video, duration),
+        print("Applying facecam border + headlines + big words + captions...", flush=True)
+        _run(caption_pass_command(assembled_video, headline_paths, ";".join(chain_parts),
+                                  out_label, captioned_video, duration,
+                                  extra_loop_inputs=extra_loop_inputs),
              timeout=FFMPEG_CAPTION_TIMEOUT, label="caption pass")
         print("Captions done.", flush=True)
 
-    bed = Path(temp_root) / "original_sfx_bed.wav"
-    _make_original_audio_bed(bed, duration, len(beats))
+
+    bed = Path(temp_root) / "rising_sfx_bed.wav"
+    _make_rising_audio_bed(bed, duration, len(beats))
     # Moment peak: the slow-motion beat (the middle footage beat) is where
     # the creator reacts — dip our narration there so their voice comes
-    # through (Krishna, 10 Dec 2026).
+    # through (Krishna, 10 Dec 2026). Only relevant in legacy narration
+    # mode; the reference copy has no narration to dip.
     peak_start = peak_end = None
     if slowmo_beat is not None:
         peak_start = round((slowmo_beat - 1) * (scene_duration - transition), 3)
         peak_end = round(peak_start + scene_duration, 3)
-    # Final audio mix (runs #42/#43, 11 Dec 2026): the narration is
-    # normalised to a clean 48 kHz stereo WAV of exactly ``duration``
-    # first, and loudnorm is measured on that WAV and applied in linear
-    # mode — never a single-pass loudnorm in the live graph (it stalled
-    # the mix for ~50 min in run #43 with no output). amix uses
-    # duration=first so the mix never waits on a straggler EOF.
-    print("Normalising narration audio for the final mix...", flush=True)
-    voice_path = normalize_narration_audio(audio_path, duration, temp_root)
-    print("Measuring narration loudness...", flush=True)
-    loudnorm_measured = measure_loudnorm(voice_path)
-    if loudnorm_measured:
-        print(f"Loudnorm measured (input {loudnorm_measured['input_i']} LUFS).", flush=True)
-    print("Mixing final audio (narration + game audio + SFX bed)...", flush=True)
-    _run([
-        "ffmpeg", "-y", "-i", str(captioned_video), "-i", str(voice_path), "-i", str(bed),
-        "-filter_complex", final_audio_mix_filters(duration, peak_start, peak_end, loudnorm_measured),
-        "-map", "0:v", "-map", "[a]", "-t", f"{duration:.3f}",
-        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-        # The voice is normalised to 48 kHz stereo before the mix, and
-        # the mix output is forced to 48 kHz stereo at encode time so
-        # the Short is always YouTube-standard (a 96 kHz mono output
-        # was the old loudnorm-upsample leak).
-        "-ar", "48000", "-ac", "2",
-        "-movflags", "+faststart", str(output_path)
-    ], timeout=FFMPEG_MIX_TIMEOUT, label="final audio mix")
+    # Final audio mix (runs #42/#43, 11 Dec 2026): the voice is normalised
+    # to a clean 48 kHz stereo WAV of exactly ``duration`` first, and
+    # loudnorm is measured on that WAV and applied in linear mode — never
+    # a single-pass loudnorm in the live graph (it stalled the mix for
+    # ~50 min in run #43 with no output). amix uses duration=first so the
+    # mix never waits on a straggler EOF.
+    if audio_path is not None:
+        # Legacy narration mode (manual/smoke path only — the daily path
+        # never uses narration; see refcopy / Krishna 11 Dec FINAL).
+        print("Normalising narration audio for the final mix...", flush=True)
+        voice_path = normalize_narration_audio(audio_path, duration, temp_root)
+        print("Measuring narration loudness...", flush=True)
+        loudnorm_measured = measure_loudnorm(voice_path)
+        if loudnorm_measured:
+            print(f"Loudnorm measured (input {loudnorm_measured['input_i']} LUFS).", flush=True)
+        print("Mixing final audio (narration + game audio + SFX bed)...", flush=True)
+        _run([
+            "ffmpeg", "-y", "-i", str(captioned_video), "-i", str(voice_path), "-i", str(bed),
+            "-filter_complex", final_audio_mix_filters(duration, peak_start, peak_end, loudnorm_measured),
+            "-map", "0:v", "-map", "[a]", "-t", f"{duration:.3f}",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+            # The voice is normalised to 48 kHz stereo before the mix, and
+            # the mix output is forced to 48 kHz stereo at encode time so
+            # the Short is always YouTube-standard (a 96 kHz mono output
+            # was the old loudnorm-upsample leak).
+            "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart", str(output_path)
+        ], timeout=FFMPEG_MIX_TIMEOUT, label="final audio mix")
+    else:
+        # Reference copy: ZERO AI narration. Only the creator's real voice
+        # + reactions + game audio (the video's own audio, run through the
+        # voice enhancer) + the rising music bed, ducked under the voice.
+        print("Measuring creator audio loudness...", flush=True)
+        loudnorm_measured = measure_loudnorm(captioned_video)
+        if loudnorm_measured:
+            print(f"Loudnorm measured (input {loudnorm_measured['input_i']} LUFS).", flush=True)
+        print("Mixing final audio (creator voice + rising bed, no narration)...", flush=True)
+        _run([
+            "ffmpeg", "-y", "-i", str(captioned_video), "-i", str(bed),
+            "-filter_complex", final_audio_mix_filters_narration_free(duration, loudnorm_measured),
+            "-map", "0:v", "-map", "[a]", "-t", f"{duration:.3f}",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+            "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart", str(output_path)
+        ], timeout=FFMPEG_MIX_TIMEOUT, label="final audio mix (no narration)")
     print("Audio mix done.", flush=True)
+    # Final loudness target (11 Dec: run #44 measured -25 LUFS even with
+    # linear loudnorm on one chain — measure the finished file and correct
+    # it to ~-14 LUFS so the creator's voice is loud and clear).
+    final_lufs = apply_loudness_target(output_path)
+    if final_lufs is not None:
+        print(f"Final loudness: {final_lufs:.2f} LUFS.", flush=True)
     return duration
+
 
 
 def beats_for_duration(duration):

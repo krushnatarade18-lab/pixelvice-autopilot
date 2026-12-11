@@ -461,59 +461,35 @@ def _title_keywords(source_title, limit=5):
 
 
 def build_seo_metadata(topic, footage_sentence=""):
-    """Search-optimised title, description and tags for a US audience.
+    """Reference-style SEO (11 Dec 2026): bold claim + specific number.
 
-    The title uses the creator's own video title (their words, already
-    proven to attract clicks) plus the creator name — capped at YouTube's
-    100-character title limit. The description opens with the questions
-    people actually search for. Tags mix the GTA 6 keyword set, the
-    creator, and keywords from the source title (max 15 tags, 500 chars
-    total, YouTube's limits). Nothing here invents a claim: every
-    keyword comes from the source title, the creator, or the game.
+    The reference Short's title is a bold claim with a specific surprising
+    number ("I ranked up 1593% in ONE GAME"); its description is ONE short
+    line + hashtags; it has NO tags. Nothing here invents a claim: the
+    number comes only from the topic's detected claim (source title /
+    transcript), never made up. When no claim number can be extracted,
+    the title falls back to the creator's own source title.
     """
+    try:
+        from .refcopy import (build_reference_title,
+                              build_reference_description,
+                              title_has_number_or_claim)
+    except ImportError:
+        from refcopy import (build_reference_title,
+                             build_reference_description,
+                             title_has_number_or_claim)
     creator = str(topic.get("creator_name", "") or "").strip()
     game = str(topic.get("game", "Gaming") or "Gaming").strip()
     source_title = str(topic.get("source_title", "") or "").strip()
-    base = source_title or str(topic.get("title", "") or "Gaming moment")
-    title = f"{base} | {creator} #Shorts" if creator else f"{base} #Shorts"
-    if len(title) > 100:
-        cut = title[:100]
-        title = cut.rsplit(" ", 1)[0] if " " in cut else cut
-    questions = [
-        f"What happens in this {game} moment from {creator}?" if creator else f"What happens in this {game} moment?",
-        f"Is this the best {game} clip from {creator}?" if creator else f"Is this the best {game} clip?",
-        f"Why is everyone sharing this {game} moment?",
-    ]
-    description = (
-        "\n".join(questions)
-        + f"\n\nOriginal commentary and analysis about {game} and international livestream culture. "
-        + "Edited with fast cuts, word-by-word captions, reframing and original sound design. "
-        + (f"Moment from {creator}'s video: {source_title}. " if source_title and creator else "")
-        + (f"{footage_sentence} " if footage_sentence else "")
-        + "A public stream link is not proof of reuse permission."
-        + f"\n\n#Gaming #StreamerMoments #Shorts #{game.replace(' ', '')}"
-    )
-    tags = []
-    for tag in [game, game.replace(" VI", " 6"), "Grand Theft Auto 6",
-                "Grand Theft Auto VI", "GTA 6", "GTA VI",
-                "GTA 6 gameplay", "GTA 6 funny moments", "GTA 6 Shorts",
-                "GTA 6 clips", creator, "Gaming", "StreamerMoments",
-                "LiveStream", "Shorts"]:
-        if tag and tag not in tags:
-            tags.append(tag)
-    for word in _title_keywords(source_title):
-        tag = f"GTA 6 {word.lower()}"
-        if tag not in tags:
-            tags.append(tag)
-    tags = [t for t in tags if t][:15]
-    total = 0
-    kept = []
-    for tag in tags:
-        if total + len(tag) + 1 > 500:
-            break
-        kept.append(tag)
-        total += len(tag) + 1
-    return {"title": title, "description": description, "tags": kept}
+    title = build_reference_title(topic, moment=topic)
+    if not title_has_number_or_claim(title):
+        base = source_title or str(topic.get("title", "") or "Gaming moment")
+        title = f"{base} | {creator} #Shorts" if creator else f"{base} #Shorts"
+        if len(title) > 100:
+            cut = title[:100]
+            title = cut.rsplit(" ", 1)[0] if " " in cut else cut
+    description = build_reference_description(topic)
+    return {"title": title, "description": description, "tags": []}
 
 
 def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
@@ -604,24 +580,37 @@ def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
     return Path(output_path)
 
 
-def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
-           target_duration_seconds=None, target_resolution=None):
+def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=None,
+           target_duration_seconds=None, target_resolution=None, facecam_box=None):
     """Render + QC gate. ``target_duration_seconds`` / ``target_resolution``
     come from the daily main path (moment window 25-60s, native source
     resolution); the legacy paths leave them unset and keep the old
     45-60s / 1080x1920 behaviour.
+
+    Reference copy (11 Dec 2026): on the AUTOMATED_TOP_VIDEO main path
+    there is ZERO AI narration — ``audio_path`` is ignored, the creator's
+    real voice + reactions + game audio carry the video, and the word
+    captions come from transcribing the clip itself. ``facecam_box``
+    (detected in the source clip) enables the two-part layout: facecam
+    on top, gameplay below.
     """
     OUT.mkdir(exist_ok=True)
     if gameplay_clips is None:
         gameplay_clips = get_licensed_gameplay_clips()
+    main_path = topic.get("approval_mode") == "AUTOMATED_TOP_VIDEO"
     if target_resolution is None and gameplay_clips:
         # Native source resolution: render at the quality the creator made.
         try:
             from .shorts_edit import native_render_resolution, probe_video_source
         except ImportError:
             from shorts_edit import native_render_resolution, probe_video_source
+        # Strict quality gate on the automatic main path only: a
+        # <720p source raises here instead of rendering a blurry Short.
+        # Manual / smoke / user-clip paths keep the old native behaviour
+        # (a human reviews those clips).
         target_resolution = native_render_resolution(
-            probe_video_source(gameplay_clips[0]["path"]))
+            probe_video_source(gameplay_clips[0]["path"]),
+            facecam=bool(facecam_box), strict=main_path)
     if target_resolution is None:
         target_resolution = (1080, 1920)
     if target_duration_seconds is not None:
@@ -633,15 +622,28 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
         if clip.get("attribution_required"):
             attribution_lines.append(clip.get("attribution_text") or f"Footage: {clip.get('creator_name') or 'authorized creator'}")
     attribution_note = ("\n\nCreator attribution:\n" + "\n".join(dict.fromkeys(attribution_lines))) if attribution_lines else ""
-    # Word-by-word kinetic captions (ULTRA MAX): Whisper word timestamps
-    # of the narration audio. Falls back to an even split of the script
-    # when Whisper cannot measure the timing — the captions still show the
-    # script words, in order, at measured-or-even spacing.
+    # Word-by-word kinetic captions (ULTRA MAX): Whisper word timestamps.
+    # Reference copy: the captions are timed from the CREATOR's own speech
+    # in the clip (no narration exists to transcribe). Legacy paths keep
+    # transcribing the narration audio. Falls back to an even split of the
+    # script when Whisper cannot measure the timing.
     try:
         from .funny_moment_ai import transcribe_words
     except ImportError:
         from funny_moment_ai import transcribe_words
-    word_timings = transcribe_words(audio_path, script)
+    narration_path = None
+    if main_path:
+        if audio_path is not None:
+            print("Reference copy: ignoring the narration audio — the daily "
+                  "Short carries no AI voice.", flush=True)
+    else:
+        narration_path = audio_path
+    if narration_path is not None:
+        word_timings = transcribe_words(narration_path, script)
+    else:
+        if not gameplay_clips:
+            raise RuntimeError("Preflight failed: no clip to transcribe for captions.")
+        word_timings = transcribe_words(gameplay_clips[0]["path"], None)
     if not word_timings:
         raise RuntimeError("Preflight failed: no word timings for the kinetic captions.")
     if len(word_timings) < 8:
@@ -649,7 +651,7 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
     with tempfile.TemporaryDirectory() as td:
         duration = render_heavy_short(
             topic=topic,
-            audio_path=audio_path,
+            audio_path=narration_path,
             gameplay_clips=gameplay_clips,
             output_path=OUT / "pixelvice_short.mp4",
             temp_root=td,
@@ -658,6 +660,7 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
             target_width=target_resolution[0],
             target_height=target_resolution[1],
             word_timings=word_timings,
+            facecam_box=facecam_box,
         )
         timeline_source = Path(td) / "edit_timeline.json"
         if not timeline_source.is_file():
@@ -678,14 +681,29 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
         timeline, actual_duration,
         transition_seconds=float(timeline.get("transition_seconds", 0.0)))
     # Word-caption inspection (ULTRA MAX QC): the kinetic captions must
-    # exist and cover the narration — the last word must end inside the
+    # exist and cover the speech — the last word must end inside the
     # video, not run past it.
     if float(word_timings[-1]["end"]) > actual_duration + 1.0:
         raise RuntimeError("Preflight failed: word captions run past the video duration.")
     if float(word_timings[0]["start"]) < 0:
         raise RuntimeError("Preflight failed: word captions start before the video.")
-    # Content QC (fix 6): relevance, no-repeat footage, honest narration,
-    # complete-phrase captions. A failure here means no upload at all.
+    # Hook check (reference copy, item 7): the first seconds carry the
+    # hook — the first BIG emphasis word should land within the first
+    # 3 seconds. A warning only: the moment window's opening seconds can
+    # legitimately be game audio before the reaction, and the moment
+    # confirmation gate already ensures a genuine reaction exists.
+    try:
+        from .refcopy import emphasis_words as _emphasis_words
+    except ImportError:
+        from refcopy import emphasis_words as _emphasis_words
+    emphasis = _emphasis_words(word_timings, topic.get("title", ""),
+                               " ".join(w.get("word", "") for w in word_timings))
+    if emphasis and float(emphasis[0]["start"]) > 3.0:
+        print(f"WARNING: hook is late — first emphasis word at "
+              f"{emphasis[0]['start']:.1f}s (should be within 3s).", flush=True)
+    # Content QC (fix 6): relevance, moment confirmation, no-repeat
+    # footage, honest narration, complete-phrase captions. A failure here
+    # means no upload at all.
     try:
         from .content_gates import validate_content_qc
     except ImportError:
@@ -698,15 +716,44 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
     validate_content_qc(topic, script, scenes,
                         captions_from_narration=False)
     try:
-        from .quality_control import check_final_mp4
+        from .quality_control import (check_final_mp4, check_loudness,
+                                      voice_clarity_db)
     except ImportError:
-        from quality_control import check_final_mp4
+        from quality_control import (check_final_mp4, check_loudness,
+                                     voice_clarity_db)
     quality_control = check_final_mp4(
         OUT / "pixelvice_short.mp4",
         expected_duration_range=expected_duration_range,
         expected_resolution=target_resolution)
     if not quality_control["passed"]:
         raise RuntimeError("Preflight failed: quality control: " + "; ".join(quality_control["reasons"]))
+    # Loudness + voice-clarity gates (11 Dec): the video must be ~-14
+    # LUFS (run #44 was -25 LUFS) and the creator's voice must sit above
+    # the game rumble (presence band vs low band).
+    loudness_ok, loudness_lufs, loudness_reason = check_loudness(OUT / "pixelvice_short.mp4")
+    if not loudness_ok:
+        raise RuntimeError(f"Preflight failed: {loudness_reason}.")
+    # Voice-clarity diagnostic (11 Dec): the presence band (2-4 kHz)
+    # vs the low band (<300 Hz). A WARNING only, not a hard gate — the
+    # ratio depends on the content's own spectrum (a male voice's
+    # fundamental lives in the low band, and the rising bed starts at
+    # 220 Hz), so it cannot fail a render by itself. The hard gates are
+    # the loudness (~-14 LUFS) and the enhancer chain itself. The
+    # measured ratio is recorded in the preflight for the record.
+    clarity = voice_clarity_db(OUT / "pixelvice_short.mp4")
+    if clarity is not None and clarity[2] < -6.0:
+        print(f"WARNING: voice clarity ratio {clarity[2]:.1f} dB "
+              f"(presence {clarity[0]:.1f} dB vs low {clarity[1]:.1f} dB) "
+              f"is below -6 dB — check the voice is clear.", flush=True)
+    footage_sentence = (
+        footage_note.strip() + " " if footage_note
+        else "Any creator footage used is listed in the permission-checked media manifest. "
+    )
+    seo = build_seo_metadata(topic, footage_sentence=footage_sentence)
+    try:
+        from .refcopy import title_has_number_or_claim
+    except ImportError:
+        from refcopy import title_has_number_or_claim
     (OUT / "preflight.json").write_text(json.dumps({
         "status": "PASS",
         "duration_seconds": round(actual_duration, 2),
@@ -729,20 +776,23 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
         "ai_highlight_score": topic.get("ai_highlight_score"),
         "viral_score": topic.get("viral_score"),
         "reaction_cues": topic.get("reaction_cues", []),
-        "funny_moment_confirmed": False,
+        "funny_moment_confirmed": topic.get("funny_moment_confirmed") is True,
+        "moment_power_score": topic.get("moment_power_score"),
+        "moment_reject_reason": topic.get("moment_reject_reason"),
         "human_context_review_required": topic.get("approval_mode") != "HUMAN_REVIEW",
         "approval_mode": topic.get("approval_mode", "PENDING_HUMAN_REVIEW"),
         "editor_approved": topic.get("editor_approved") is True,
         "editor_approval_id": topic.get("editor_approval_id", ""),
+        "narration": "none" if narration_path is None else "edge-tts",
+        "source_height": topic.get("source_height"),
+        "facecam_detected": bool(facecam_box),
+        "loudness_lufs": loudness_lufs,
+        "voice_clarity_db": clarity[2] if clarity else None,
+        "title_has_number_or_claim": title_has_number_or_claim(seo["title"]),
         "expected_footage_beats": sum(1 for row in scenes if row.get("source_file")) if gameplay_clips else 0,
         "expected_footage_coverage_percent": round(100 * sum(1 for row in scenes if row.get("source_file")) / len(scenes), 1) if gameplay_clips else 0
     }, indent=2), encoding="utf-8")
     (OUT / "script.txt").write_text(script, encoding="utf-8")
-    footage_sentence = (
-        footage_note.strip() + " " if footage_note
-        else "Any creator footage used is listed in the permission-checked media manifest. "
-    )
-    seo = build_seo_metadata(topic, footage_sentence=footage_sentence)
     thumbnail_path = None
     if gameplay_clips:
         try:
@@ -770,7 +820,9 @@ def render(topic, script, audio_path, gameplay_clips=None, footage_note=None,
         "ai_detector": "faster-whisper tiny.en + reaction-language/audio-energy scoring",
         "ai_highlight_score": topic.get("ai_highlight_score"),
         "reaction_cues": topic.get("reaction_cues", []),
-        "funny_moment_confirmed": False,
+        "funny_moment_confirmed": topic.get("funny_moment_confirmed") is True,
+        "moment_power_score": topic.get("moment_power_score"),
+        "moment_reject_reason": topic.get("moment_reject_reason"),
         "human_context_review_required": topic.get("approval_mode") != "HUMAN_REVIEW",
         "approval_mode": topic.get("approval_mode", "PENDING_HUMAN_REVIEW"),
         "editor_approved": topic.get("editor_approved") is True,

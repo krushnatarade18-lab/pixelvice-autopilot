@@ -146,7 +146,7 @@ class FetchTopVideoTests(unittest.TestCase):
         # Ultra-max (9 Dec 2026): download the creator's own quality, up
         # to 2160p. The old 720p cap threw away quality for no reason.
         self.assertEqual(fetch.FORMAT,
-                         "bestvideo[height<=2160]+bestaudio/best[height<=2160]")
+                         "bestvideo[height<=2160]+bestaudio/best[height>=720]")
 
     def test_retry_succeeds_on_third_attempt(self):
         fake = FakeYtDlp([1, 1, 0])

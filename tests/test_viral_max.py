@@ -65,26 +65,33 @@ class SeoMetadataTests(unittest.TestCase):
                 "creator_name": "Typical Gamer",
                 "source_title": "Mud Racing in GTA 6! (Fastest Vehicles)"}
 
-    def test_title_uses_the_creator_title_and_stays_under_100_chars(self):
+    def test_title_is_claim_plus_number_and_stays_under_100_chars(self):
+        # Reference copy (11 Dec 2026, item 9): bold claim + specific
+        # surprising number — the reference title pattern, not the raw
+        # source title. The number comes from the moment, never invented.
+        topic = self._topic()
+        topic["transcript_excerpt"] = "I just ranked up 1593 percent in one game"
+        meta = build_seo_metadata(topic)
+        self.assertEqual(meta["title"], "He ranked up 1593% in ONE GAME | Typical Gamer")
+        self.assertLessEqual(len(meta["title"]), 100)
+
+    def test_title_without_a_number_is_a_bold_claim(self):
         meta = build_seo_metadata(self._topic())
-        self.assertTrue(meta["title"].startswith("Mud Racing in GTA 6!"))
+        self.assertIn("IMPOSSIBLE", meta["title"])
         self.assertIn("Typical Gamer", meta["title"])
         self.assertLessEqual(len(meta["title"]), 100)
 
-    def test_description_opens_with_search_questions(self):
+    def test_description_is_one_short_line_plus_hashtags(self):
         meta = build_seo_metadata(self._topic())
-        self.assertIn("What happens in this Grand Theft Auto VI moment", meta["description"])
-        self.assertIn("Typical Gamer", meta["description"])
+        self.assertIn("Grand Theft Auto VI gameplay with Typical Gamer!", meta["description"])
+        self.assertIn("#Shorts", meta["description"])
+        self.assertNotIn("What happens", meta["description"])
+        self.assertNotIn("?", meta["description"])
 
-    def test_tags_cover_gta_variants_creator_and_title_keywords(self):
+    def test_tags_are_empty_like_the_reference(self):
+        # The reference Short has NO tags; neither does the copy.
         meta = build_seo_metadata(self._topic())
-        tags = meta["tags"]
-        self.assertIn("GTA 6", tags)
-        self.assertIn("Grand Theft Auto VI", tags)
-        self.assertIn("Typical Gamer", tags)
-        self.assertIn("GTA 6 racing", tags)
-        self.assertLessEqual(len(tags), 15)
-        self.assertLessEqual(sum(len(t) + 1 for t in tags), 500)
+        self.assertEqual(meta["tags"], [])
 
     def test_long_source_title_is_cut_at_a_word_boundary(self):
         topic = self._topic()

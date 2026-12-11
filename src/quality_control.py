@@ -264,6 +264,79 @@ def check_final_mp4(path, expected_duration_range=DEFAULT_DURATION_RANGE,
     return {"passed": not reasons, "reasons": reasons, "details": details}
 
 
+def _measure_band_volume(path, band_filter):
+    """Mean volume (dB) of one frequency band via volumedetect."""
+    cmd = ["ffmpeg", "-v", "info", "-i", str(path), "-af",
+           f"{band_filter},volumedetect", "-vn", "-f", "null", "-"]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(r"mean_volume:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*dB",
+                      result.stderr or "")
+    if not match:
+        return None
+    try:
+        return float(match.group(1))
+    except ValueError:
+        return None
+
+
+def measure_loudness_lufs(path):
+    """Integrated loudness (LUFS) of a finished MP4 via loudnorm analysis.
+
+    Returns the float, or None when it cannot be measured. Used by the
+    render gate: the 11 Dec video was -25 LUFS (way too quiet) and the
+    reference copy targets ~-14 LUFS.
+    """
+    cmd = ["ffmpeg", "-y", "-i", str(path), "-af",
+           "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+           "-f", "null", "-"]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", result.stderr or "")
+    if not match:
+        return None
+    try:
+        return float(json.loads(match.group(0))["input_i"])
+    except (ValueError, KeyError, json.JSONDecodeError):
+        return None
+
+
+def check_loudness(path, target=-14.0, low=-18.0, high=-10.0):
+    """Loudness gate for a finished MP4. Returns (ok, lufs, reason)."""
+    lufs = measure_loudness_lufs(path)
+    if lufs is None:
+        return False, None, "loudness could not be measured"
+    if not low <= lufs <= high:
+        return False, lufs, (
+            f"loudness {lufs:.2f} LUFS is outside {low:.0f}..{high:.0f} "
+            f"(target {target:.0f} LUFS)")
+    return True, lufs, f"loudness {lufs:.2f} LUFS"
+
+
+def voice_clarity_db(path):
+    """Voice-clarity check: presence band (2-4 kHz) vs low band (<300 Hz).
+
+    The voice enhancer boosts the presence band so the creator's voice
+    sits above the game rumble and the music bed. Returns
+    (presence_db, low_db, ratio_db) — ratio_db is presence minus low —
+    or None when it cannot be measured. A ratio below about -6 dB means
+    the voice is buried in bass; the reference-copy render should be
+    well above that.
+    """
+    presence = _measure_band_volume(
+        path, "highpass=f=2000,lowpass=f=4000")
+    low = _measure_band_volume(path, "lowpass=f=300")
+    if presence is None or low is None:
+        return None
+    return (presence, low, round(presence - low, 2))
+
+
 def main(argv=None):
     """CLI: ``python -m src.quality_control <file.mp4>``; exit 0/1."""
     args = list(sys.argv[1:] if argv is None else argv)

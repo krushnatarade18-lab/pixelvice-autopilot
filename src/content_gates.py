@@ -276,6 +276,8 @@ def validate_content_qc(topic, script, timeline_scenes, captions_from_narration=
 
     Raises RuntimeError with a plain reason on the first failure:
     - the topic must have passed the GTA 6 relevance gate (main path only),
+    - the moment detector must have confirmed a funny / unexpected /
+      emotional moment (main path only — a boring moment is rejected),
     - the timeline must not repeat footage,
     - the script must not claim GTA when the gate did not pass,
     - the script must not quote a transcript the gate judged unusable,
@@ -286,6 +288,16 @@ def validate_content_qc(topic, script, timeline_scenes, captions_from_narration=
         if topic.get("gta_relevant") is not True:
             raise RuntimeError(
                 "Content QC failed: candidate did not pass the GTA 6 relevance gate."
+            )
+        # Reference copy (11 Dec 2026): the most powerful moment detector
+        # decides whether the video is good or bad. A boring moment (the
+        # 11 Dec gun-store scene, funny_moment_confirmed False) must be
+        # REJECTED here, before any upload.
+        if topic.get("funny_moment_confirmed") is not True:
+            raise RuntimeError(
+                "Content QC failed: the moment detector did not confirm a "
+                "funny / unexpected / emotional moment "
+                f"({topic.get('moment_reject_reason', 'no reason recorded')})."
             )
         if topic.get("transcript_usable") is False:
             raise RuntimeError(

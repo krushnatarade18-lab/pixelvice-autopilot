@@ -49,7 +49,12 @@ RANKED = RANKED_PATH
 # 9 Dec 2026 the user ordered downloads at the quality the creator made
 # (4K when the source is 4K). Most Shorts are 1080p — yt-dlp takes the
 # best the source actually has; nothing is upscaled to fake 4K.
-FORMAT = "bestvideo[height<=2160]+bestaudio/best[height<=2160]"
+# Fallback that never yields below 720p combined: on 11 Dec 2026 run #44
+# the fallback ``best[height<=2160]`` picked the best COMBINED format for
+# a live VOD — 360p — even though 1080p/1440p separate streams existed
+# and the live was 4K. A combined format below 720p is worse than no
+# download at all (the quality gate would reject it anyway).
+FORMAT = "bestvideo[height<=2160]+bestaudio/best[height>=720]"
 # Env var holding the exported Netscape cookies.txt (GitHub secret
 # YOUTUBE_COOKIES). Unset/empty means plain download, as before.
 COOKIES_ENV_VAR = "YOUTUBE_COOKIES"
@@ -105,6 +110,24 @@ def _human_size(num_bytes):
 def _run_yt_dlp(cmd):
     """Run yt-dlp once. Separated out so tests can stub the subprocess."""
     return subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+
+
+def _probe_height(path):
+    """Video height via ffprobe, or None when it cannot be probed."""
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=height",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, timeout=60)
+    except (FileNotFoundError, subprocess.SubprocessError, OSError):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        return int(result.stdout.strip())
+    except ValueError:
+        return None
 
 
 def _find_downloaded(dest_dir, video_id):
@@ -166,9 +189,21 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
                 return None
             downloaded = _find_downloaded(dest, video_id) if result is not None and result.returncode == 0 else None
             if downloaded is not None:
-                print(f"Downloaded {video_id}: {downloaded.name} "
-                      f"({_human_size(downloaded.stat().st_size)}).")
-                return downloaded
+                # Post-download resolution check (11 Dec 2026): the
+                # 360p run #44 download passed silently. Reject anything
+                # below 720p here so the next candidate is tried instead
+                # of a low-res source reaching the render. A file that
+                # cannot be probed is accepted (stubbed test files).
+                height = _probe_height(downloaded)
+                if height is not None and height < 720:
+                    print(f"Downloaded {video_id} is {height}p — below the "
+                          f"720p quality gate; trying the next candidate.")
+                    downloaded.unlink(missing_ok=True)
+                    downloaded = None
+                else:
+                    print(f"Downloaded {video_id}: {downloaded.name} "
+                          f"({_human_size(downloaded.stat().st_size)}).")
+                    return downloaded
             detail = ""
             if result is not None and result.returncode != 0:
                 detail = (result.stderr or result.stdout or "").strip().splitlines()

@@ -194,6 +194,7 @@ class ContentQcTests(unittest.TestCase):
                  "game": "Grand Theft Auto VI",
                  "approval_mode": "AUTOMATED_TOP_VIDEO",
                  "gta_relevant": True, "transcript_usable": True,
+                 "funny_moment_confirmed": True,
                  "transcript_excerpt": "Wow, look at that stunt.",
                  "transcript_reject_reason": ""}
         topic.update(overrides)

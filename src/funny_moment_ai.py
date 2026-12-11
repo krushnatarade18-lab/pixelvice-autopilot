@@ -98,10 +98,18 @@ def preload_whisper_model():
 
 REACTION_TERMS = {
     "laugh": 2.0, "laughing": 2.0, "lmao": 2.5, "lol": 1.2,
-    "no way": 2.0, "what": 0.4, "oh my": 1.3, "bro": 0.7,
+    "haha": 2.5, "hahaha": 2.5,
+    "no way": 2.0, "what": 0.4, "oh my": 1.3, "oh my god": 2.0, "bro": 0.7,
     "bruh": 1.8, "that's crazy": 1.8, "are you serious": 1.5,
     "i can't": 1.5, "you got": 0.4, "let's go": 1.2,
-    "insane": 1.0, "oh god": 1.0, "help": 0.5
+    "insane": 1.0, "oh god": 1.0, "help": 0.5,
+    # Reference-copy detector (Krishna, 11 Dec 2026 — most important part):
+    # laughter, surprise, sad/emotional and unexpected moments are the
+    # signals that decide whether a video is good or bad.
+    "wow": 1.2, "holy": 1.2, "what the": 1.5, "oh no": 1.5,
+    "so sad": 1.8, "aww": 1.5, "glitch": 1.8, "impossible": 1.5,
+    "wait what": 1.8, "what just happened": 2.0, "did you see that": 1.8,
+    "noooo": 1.5, "so close": 1.0, "first time": 1.0,
 }
 
 
@@ -127,6 +135,21 @@ def score_window(start, end, energy_dbfs, transcript_segments):
     energy_score = max(0.0, min(1.0, (float(energy_dbfs) + 42.0) / 30.0))
     language_score = min(1.0, speech_score / 5.0)
     score = round(100 * (0.45 * energy_score + 0.55 * language_score), 2)
+    # Reference-copy detector signals (Krishna, 11 Dec 2026): laughter,
+    # surprise / sad / unexpected language, creator+teammate exchanges and
+    # the escalation ladder — the multi-signal read that decides whether
+    # the moment is good enough to upload. Computed by src.refcopy so the
+    # gate and the scorer never drift apart.
+    try:
+        from src.refcopy import moment_signals as _moment_signals
+    except ImportError:
+        from refcopy import moment_signals as _moment_signals
+    window_segments = [
+        segment for segment in transcript_segments
+        if float(segment.get("end", 0)) >= start
+        and float(segment.get("start", 0)) <= end
+    ]
+    signals = _moment_signals(window_segments)
     return {
         "ai_highlight_score": score,
         "audio_energy_score": round(energy_score, 3),
@@ -134,7 +157,15 @@ def score_window(start, end, energy_dbfs, transcript_segments):
         "transcript_excerpt": " ".join(text_parts)[:500],
         "reaction_cues": sorted(set(matched)),
         "funny_moment_confirmed": False,
-        "review_required": True
+        "review_required": True,
+        "laughter": signals["laughter"],
+        "surprise_hits": signals["surprise_hits"],
+        "sad_hits": signals["sad_hits"],
+        "unexpected_hits": signals["unexpected_hits"],
+        "strong_hits": signals["strong_hits"],
+        "exchange": signals["exchange"],
+        "escalation": signals["escalation"],
+        "reaction_events": signals["reaction_events"],
     }
 
 
