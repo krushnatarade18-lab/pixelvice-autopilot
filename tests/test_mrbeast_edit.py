@@ -1,6 +1,9 @@
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from src.pipeline import validate_edit_timeline
 from src.shorts_edit import (
@@ -13,13 +16,16 @@ from src.shorts_edit import (
     _make_headline_png,
     _make_visual,
     _original_mode_for,
+    _run,
     beats_for_duration,
     build_beats,
     caption_pass_command,
     _zoompan_filter,
     final_audio_mix_filters,
     headline_overlay_filters,
+    measure_loudnorm,
     motion_preset_for_scene,
+    normalize_narration_audio,
     scene_duration_for,
     split_narration_captions,
 )
@@ -163,6 +169,97 @@ class MrBeastEditTests(unittest.TestCase):
         no_peak = final_audio_mix_filters(60.0)
         self.assertNotIn("volume=0.45", no_peak)
         self.assertIn("[voice][duckedgame][duckedfx]amix", no_peak)
+
+    def test_final_mix_uses_linear_loudnorm_when_measured(self):
+        # Runs #42/#43 (11 Dec 2026): a single-pass loudnorm in the live
+        # mix graph stalled the final mix for ~50 min with no output.
+        # With measured values the filter must run in linear mode (a plain
+        # gain) and the mix must end on the first input, never wait on a
+        # straggler EOF (duration=longest).
+        measured = {
+            "input_i": "-19.91", "input_tp": "-1.67", "input_lra": "1.90",
+            "input_thresh": "-30.35", "target_offset": "0.47",
+        }
+        filters = final_audio_mix_filters(25.0, peak_start=12.0, peak_end=14.0,
+                                          loudnorm_measured=measured)
+        self.assertIn("linear=true", filters)
+        self.assertIn("measured_I=-19.91", filters)
+        self.assertIn("measured_TP=-1.67", filters)
+        self.assertIn("measured_LRA=1.90", filters)
+        self.assertIn("measured_thresh=-30.35", filters)
+        self.assertIn("offset=0.47", filters)
+        self.assertIn("amix=inputs=3:duration=first", filters)
+        self.assertNotIn("duration=longest", filters)
+
+    def test_final_mix_skips_loudnorm_without_measurement(self):
+        # No measured values: the mix must skip loudnorm entirely rather
+        # than risk the single-pass stall. acompressor + limiter still
+        # guard the level.
+        filters = final_audio_mix_filters(25.0)
+        self.assertNotIn("loudnorm", filters)
+        self.assertIn("acompressor=threshold=-19dB", filters)
+        self.assertIn("alimiter=limit=0.94", filters)
+        self.assertIn("amix=inputs=3:duration=first", filters)
+
+    def test_measure_loudnorm_parses_json(self):
+        fake_stderr = (
+            '[Parsed_loudnorm_0 @ 0x123] {\n'
+            '\t"input_i" : "-19.91",\n'
+            '\t"input_tp" : "-1.67",\n'
+            '\t"input_lra" : "1.90",\n'
+            '\t"input_thresh" : "-30.35",\n'
+            '\t"output_i" : "-16.00",\n'
+            '\t"output_tp" : "-1.50",\n'
+            '\t"output_lra" : "11.00",\n'
+            '\t"output_thresh" : "-27.00",\n'
+            '\t"normalization_type" : "dynamic",\n'
+            '\t"target_offset" : "0.47"\n'
+            '}\n'
+        )
+        result = mock.Mock(returncode=0, stderr=fake_stderr)
+        with mock.patch("src.shorts_edit.subprocess.run", return_value=result):
+            measured = measure_loudnorm("voice.mp3")
+        self.assertEqual(measured, {
+            "input_i": "-19.91", "input_tp": "-1.67", "input_lra": "1.90",
+            "input_thresh": "-30.35", "target_offset": "0.47",
+        })
+
+    def test_measure_loudnorm_returns_none_on_failure(self):
+        result = mock.Mock(returncode=1, stderr="")
+        with mock.patch("src.shorts_edit.subprocess.run", return_value=result):
+            self.assertIsNone(measure_loudnorm("voice.mp3"))
+        with mock.patch("src.shorts_edit.subprocess.run",
+                        side_effect=subprocess.TimeoutExpired(cmd="ffmpeg", timeout=120)):
+            self.assertIsNone(measure_loudnorm("voice.mp3"))
+
+    def test_run_times_out_instead_of_hanging(self):
+        # A hung ffmpeg must fail fast with a readable cause, never sit
+        # until the platform step timeout (runs #42/#43, 11 Dec 2026).
+        with self.assertRaises(RuntimeError) as ctx:
+            _run([sys.executable, "-c", "import time; time.sleep(30)"],
+                 timeout=0.2, label="sleep test")
+        self.assertIn("Timed out", str(ctx.exception))
+        self.assertIn("sleep test", str(ctx.exception))
+
+    def test_normalize_narration_audio_produces_exact_duration_wav(self):
+        # The daily narration is an Edge TTS MP3 (24 kHz mono, unknown
+        # length). Normalisation must give a clean 48 kHz stereo WAV of
+        # exactly the video duration, so the mix input is deterministic.
+        import wave
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "voice.mp3"
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                 "sine=frequency=440:duration=3", "-c:a", "libmp3lame",
+                 "-ar", "24000", "-ac", "1", str(src)],
+                check=True)
+            out = normalize_narration_audio(src, 5.0, td)
+            self.assertEqual(out.name, "voice_normalised.wav")
+            with wave.open(str(out), "rb") as wav:
+                self.assertEqual(wav.getframerate(), 48000)
+                self.assertEqual(wav.getnchannels(), 2)
+                self.assertAlmostEqual(
+                    wav.getnframes() / wav.getframerate(), 5.0, places=2)
 
     def test_original_mode_is_all_footage_when_window_covers_it(self):
         # Krishna, 10 Dec 2026: no big colourful text, no cards — the video

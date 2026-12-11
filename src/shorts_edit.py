@@ -1,9 +1,11 @@
 import json
 import math
 import random
+import re
 import struct
 import subprocess
 import tempfile
+import time
 import wave
 from pathlib import Path
 
@@ -93,8 +95,37 @@ def uses_gameplay(index, total, has_gameplay):
     return bool(has_gameplay) and index not in {1, 3, total - 2, total}
 
 
-def _run(cmd):
-    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+# Every ffmpeg/ffprobe call in the render path gets a timeout and a
+# START/DONE print (runs #42/#43, 11 Dec 2026): a hung subprocess used to
+# sit silently until the 55-min platform step timeout, with no clue which
+# call had stalled. A timeout here fails fast with a readable cause.
+FFMPEG_SEGMENT_TIMEOUT = 600
+FFMPEG_ASSEMBLY_TIMEOUT = 900
+FFMPEG_CAPTION_TIMEOUT = 900
+FFMPEG_MIX_TIMEOUT = 900
+FFMPEG_MEASURE_TIMEOUT = 120
+FFPROBE_TIMEOUT = 60
+
+
+def _run(cmd, timeout=None, label=None):
+    """Run an ffmpeg/ffprobe command, bounded by ``timeout`` seconds.
+
+    Prints START/DONE with elapsed time so a stall is visible at once in
+    the run log. On timeout raises RuntimeError naming the step instead of
+    hanging until the platform kills the job. A non-zero exit still raises
+    CalledProcessError (the slow-motion fallback in render_heavy_short
+    depends on that).
+    """
+    name = label or " ".join(str(part) for part in cmd[:4])
+    print(f"START {name}...", flush=True)
+    start = time.time()
+    try:
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"Timed out after {timeout}s: {name}") from exc
+    print(f"DONE {name} in {time.time() - start:.1f}s", flush=True)
 
 
 def _font(size, bold=True):
@@ -290,7 +321,7 @@ def probe_video_source(path):
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
          "-show_entries", "format=duration", "-of", "json", str(path)],
-        check=True, capture_output=True, text=True
+        check=True, capture_output=True, text=True, timeout=FFPROBE_TIMEOUT
     )
     return json.loads(result.stdout)
 
@@ -448,7 +479,71 @@ def headline_overlay_filters(timeline, headline_paths):
     return ";".join(parts), prev
 
 
-def final_audio_mix_filters(duration, peak_start=None, peak_end=None):
+_LOUDNORM_JSON_RE = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}")
+
+
+def measure_loudnorm(audio_path, target_i=-16, target_tp=-1.5, target_lra=11,
+                     timeout=FFMPEG_MEASURE_TIMEOUT):
+    """Measure a narration file's loudness for a linear loudnorm.
+
+    Runs loudnorm's analysis pass only (no encode) and returns the
+    measured_* values loudnorm needs for linear mode, or None when the
+    measurement fails. Single-pass (dynamic) loudnorm must never run in
+    the live mix graph — it stalled the final mix for ~50 min in run #43
+    (11 Dec 2026) with no output at all. Linear mode is a plain gain.
+    """
+    cmd = ["ffmpeg", "-y", "-i", str(audio_path), "-af",
+           f"loudnorm=I={target_i}:TP={target_tp}:LRA={target_lra}:print_format=json",
+           "-f", "null", "-"]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print("Loudnorm measurement timed out; mixing without loudnorm.", flush=True)
+        return None
+    if result.returncode != 0:
+        print("Loudnorm measurement failed; mixing without loudnorm.", flush=True)
+        return None
+    match = _LOUDNORM_JSON_RE.search(result.stderr or "")
+    if not match:
+        print("Loudnorm measurement produced no JSON; mixing without loudnorm.", flush=True)
+        return None
+    try:
+        measured = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        print("Loudnorm measurement JSON unreadable; mixing without loudnorm.", flush=True)
+        return None
+    needed = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+    if not all(key in measured for key in needed):
+        print("Loudnorm measurement incomplete; mixing without loudnorm.", flush=True)
+        return None
+    return {key: measured[key] for key in needed}
+
+
+def normalize_narration_audio(audio_path, duration, temp_root,
+                              timeout=FFMPEG_MEASURE_TIMEOUT):
+    """Normalise the narration to a clean 48 kHz stereo WAV of exactly ``duration``.
+
+    The daily narration is an Edge TTS MP3 (24 kHz mono, unknown exact
+    length). Feeding it raw into the mix left the voice chain's length
+    and sample rate up to the decoder. A normalised WAV makes the mix
+    input deterministic: exactly ``duration`` seconds (trimmed if longer,
+    padded with silence if shorter), 48 kHz stereo. Returns the WAV path,
+    or the original path when normalisation fails (with a warning).
+    """
+    out = Path(temp_root) / "voice_normalised.wav"
+    cmd = ["ffmpeg", "-y", "-i", str(audio_path),
+           "-af", f"atrim=duration={float(duration):.3f},apad=whole_dur={float(duration):.3f}",
+           "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out)]
+    try:
+        _run(cmd, timeout=timeout, label="normalise narration audio")
+    except (RuntimeError, subprocess.CalledProcessError) as exc:
+        print(f"Narration normalisation failed ({exc}); using the raw narration.", flush=True)
+        return Path(audio_path)
+    return out
+
+
+def final_audio_mix_filters(duration, peak_start=None, peak_end=None,
+                            loudnorm_measured=None):
     """filter_complex for the final mix: narration + game audio + SFX bed.
 
     The creator's voice must stay audible (Krishna, 10 Dec 2026: the old
@@ -457,7 +552,29 @@ def final_audio_mix_filters(duration, peak_start=None, peak_end=None):
     gentle ducking (threshold 0.06, ratio 3.5), and during the moment-peak
     window the narration dips to 0.45 so the creator's reaction comes
     through clean. The limiter still caps the output at 0.94.
+
+    Loudnorm (runs #42/#43, 11 Dec 2026): NEVER a single-pass loudnorm
+    in this live graph. Single-pass loudnorm does its loudness analysis
+    inline, with unbounded buffering, and the mix stalled for ~50 min
+    after "Captions done." with no output. Pass ``loudnorm_measured``
+    (from measure_loudnorm) and the filter runs in linear mode — a plain
+    gain, no analysis, terminates deterministically. When it is None the
+    mix skips loudnorm entirely (acompressor + limiter still guard the
+    level) instead of risking the single-pass stall. amix uses
+    duration=first (every input is exactly ``duration`` long) so the mix
+    never waits on a straggler EOF the way duration=longest did.
     """
+    if loudnorm_measured:
+        loudnorm_filter = (
+            "loudnorm=I=-16:TP=-1.5:LRA=11:"
+            f"measured_I={loudnorm_measured['input_i']}:"
+            f"measured_TP={loudnorm_measured['input_tp']}:"
+            f"measured_LRA={loudnorm_measured['input_lra']}:"
+            f"measured_thresh={loudnorm_measured['input_thresh']}:"
+            f"offset={loudnorm_measured['target_offset']}:linear=true,"
+        )
+    else:
+        loudnorm_filter = ""
     if peak_start is not None and peak_end is not None and peak_end > peak_start:
         voice_chain = (
             f"[voice]volume=0.45:enable='between(t,{peak_start:.3f},{peak_end:.3f})'[voiceout];"
@@ -469,11 +586,11 @@ def final_audio_mix_filters(duration, peak_start=None, peak_end=None):
     return (
         "[0:a]volume=0.55,highpass=f=65[game_raw];"
         f"[1:a]highpass=f=75,acompressor=threshold=-19dB:ratio=2.8:attack=12:release=150,"
-        f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur={duration:.3f},asplit=3[voice][voicekey_game][voicekey_fx];"
+        f"{loudnorm_filter}apad=whole_dur={duration:.3f},asplit=3[voice][voicekey_game][voicekey_fx];"
         f"[2:a]volume=0.42,afade=t=in:st=0:d=0.8,afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fxraw];"
         "[game_raw][voicekey_game]sidechaincompress=threshold=0.06:ratio=3.5:attack=20:release=300[duckedgame];"
         "[fxraw][voicekey_fx]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
-        f"{voice_chain}[{voice_label}][duckedgame][duckedfx]amix=inputs=3:duration=longest:dropout_transition=2,alimiter=limit=0.94[a]"
+        f"{voice_chain}[{voice_label}][duckedgame][duckedfx]amix=inputs=3:duration=first:dropout_transition=2,alimiter=limit=0.94[a]"
     )
 
 
@@ -587,7 +704,7 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     height = int(target_height) if target_height else H
     duration_probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
-        check=True, capture_output=True, text=True
+        check=True, capture_output=True, text=True, timeout=FFPROBE_TIMEOUT
     )
     narration_seconds = float(duration_probe.stdout.strip())
     if target_duration is not None:
@@ -735,7 +852,7 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
                 "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
             ]
         try:
-            _run(cmd)
+            _run(cmd, timeout=FFMPEG_SEGMENT_TIMEOUT, label=f"segment {index}")
         except subprocess.CalledProcessError:
             if use_footage and is_slowmo and any(
                     "minterpolate" in str(part) for part in cmd):
@@ -746,7 +863,8 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
                 cmd = [part.replace(
                     f",minterpolate=fps={FPS}:mi_mode=mci:me_mode=bidir:vsbmc=1", "")
                     if isinstance(part, str) else part for part in cmd]
-                _run(cmd)
+                _run(cmd, timeout=FFMPEG_SEGMENT_TIMEOUT,
+                     label=f"segment {index} (plain setpts)")
             else:
                 raise
         segment_paths.append(segment)
@@ -815,13 +933,15 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         _run(["ffmpeg", "-y"] + inputs + [
             "-filter_complex", ";".join(video_chain + audio_chain),
             "-map", f"[{video_label}]", "-map", f"[{audio_label}]",
+            "-t", f"{assembled_seconds:.3f}",
             "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
             "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
-            str(assembled_video)])
+            str(assembled_video)], timeout=FFMPEG_ASSEMBLY_TIMEOUT, label="xfade assembly")
     else:
         concat_list = Path(temp_root) / "concat.txt"
         concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in segment_paths), encoding="utf-8")
-        _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(assembled_video)])
+        _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(assembled_video)],
+             timeout=FFMPEG_ASSEMBLY_TIMEOUT, label="concat assembly")
 
     # Headlines + word captions, applied AFTER the xfade (ULTRA MAX fix,
     # 10 Dec 2026): text is never baked into the segments, so the old and
@@ -846,7 +966,8 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         captioned_video = Path(temp_root) / "captioned_video.mp4"
         print("Applying headline overlays + word captions...", flush=True)
         _run(caption_pass_command(assembled_video, headline_paths, chain,
-                                  out_label, captioned_video, duration))
+                                  out_label, captioned_video, duration),
+             timeout=FFMPEG_CAPTION_TIMEOUT, label="caption pass")
         print("Captions done.", flush=True)
 
     bed = Path(temp_root) / "original_sfx_bed.wav"
@@ -858,18 +979,32 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     if slowmo_beat is not None:
         peak_start = round((slowmo_beat - 1) * (scene_duration - transition), 3)
         peak_end = round(peak_start + scene_duration, 3)
+    # Final audio mix (runs #42/#43, 11 Dec 2026): the narration is
+    # normalised to a clean 48 kHz stereo WAV of exactly ``duration``
+    # first, and loudnorm is measured on that WAV and applied in linear
+    # mode — never a single-pass loudnorm in the live graph (it stalled
+    # the mix for ~50 min in run #43 with no output). amix uses
+    # duration=first so the mix never waits on a straggler EOF.
+    print("Normalising narration audio for the final mix...", flush=True)
+    voice_path = normalize_narration_audio(audio_path, duration, temp_root)
+    print("Measuring narration loudness...", flush=True)
+    loudnorm_measured = measure_loudnorm(voice_path)
+    if loudnorm_measured:
+        print(f"Loudnorm measured (input {loudnorm_measured['input_i']} LUFS).", flush=True)
+    print("Mixing final audio (narration + game audio + SFX bed)...", flush=True)
     _run([
-        "ffmpeg", "-y", "-i", str(captioned_video), "-i", str(audio_path), "-i", str(bed),
-        "-filter_complex", final_audio_mix_filters(duration, peak_start, peak_end),
+        "ffmpeg", "-y", "-i", str(captioned_video), "-i", str(voice_path), "-i", str(bed),
+        "-filter_complex", final_audio_mix_filters(duration, peak_start, peak_end, loudnorm_measured),
         "-map", "0:v", "-map", "[a]", "-t", f"{duration:.3f}",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-        # The loudnorm filter upsamples the voice to 192 kHz internally,
-        # so without these the mix came out 96 kHz mono (AAC-LC caps at
-        # 96 kHz; amix takes the first input's mono layout). Force the
-        # YouTube-standard 48 kHz stereo at encode time.
+        # The voice is normalised to 48 kHz stereo before the mix, and
+        # the mix output is forced to 48 kHz stereo at encode time so
+        # the Short is always YouTube-standard (a 96 kHz mono output
+        # was the old loudnorm-upsample leak).
         "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart", str(output_path)
-    ])
+    ], timeout=FFMPEG_MIX_TIMEOUT, label="final audio mix")
+    print("Audio mix done.", flush=True)
     return duration
 
 
