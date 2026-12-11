@@ -15,6 +15,7 @@ from src.shorts_edit import (
     _original_mode_for,
     beats_for_duration,
     build_beats,
+    caption_pass_command,
     _zoompan_filter,
     final_audio_mix_filters,
     headline_overlay_filters,
@@ -183,10 +184,13 @@ class MrBeastEditTests(unittest.TestCase):
         original, beats, _, _ = _original_mode_for(45.0, 41.0)
         self.assertFalse(original)
         self.assertEqual(beats, 28)
-        # Rounding edge: 50 s snaps a frame up, so all-footage does not fit.
+        # Run #42 (11 Dec 2026): the slow-motion beat consumes only
+        # scene_duration / 1.5 of source, so a 50 s window DOES cover 32
+        # footage beats (49.61 s needed) — the old full-length count
+        # wrongly rejected it into the card split.
         original, beats, _, _ = _original_mode_for(50.0, 50.0)
-        self.assertFalse(original)
-        self.assertEqual(beats, 28)
+        self.assertTrue(original)
+        self.assertEqual(beats, 32)
         original, beats, _, _ = _original_mode_for(60.0, 60.0, has_gameplay=False)
         self.assertFalse(original)
         self.assertEqual(beats, 0)
@@ -205,6 +209,40 @@ class MrBeastEditTests(unittest.TestCase):
         # Original mode writes no headline PNGs, so the overlay pass must
         # be a no-op and the caption-only pass runs instead.
         self.assertEqual(headline_overlay_filters([], []), ("", "0:v"))
+
+    def test_caption_pass_bounds_output_duration(self):
+        # Run #42 (11 Dec 2026): a 27 s card-split render hung 55 min in
+        # the headline-overlay + caption pass. The 32 headline PNGs are
+        # ``-loop 1`` inputs that never send EOF, and the pass had no
+        # output ``-t`` — ffmpeg kept encoding past the 27 s video (the
+        # partial output was already 52.6 s long when killed). The pass
+        # must always carry ``-t <duration>`` so it terminates, with
+        # headline inputs (card split) and without them (original mode).
+        for headline_paths in ([Path("headline_01.png")], []):
+            cmd = caption_pass_command(
+                Path("assembled_video.mp4"), headline_paths,
+                "[0:v]drawtext=text='hi'[vout]", "vout",
+                Path("captioned_video.mp4"), 27.0)
+            self.assertIn("-t", cmd)
+            self.assertEqual(cmd[cmd.index("-t") + 1], "27.000")
+            # The bound must sit on the output (after the maps, before
+            # the output path) so it actually limits the encode.
+            self.assertLess(cmd.index("-map"), cmd.index("-t"))
+            self.assertLess(cmd.index("-t"), len(cmd) - 1)
+            self.assertEqual(cmd[-1], "captioned_video.mp4")
+
+    def test_short_moment_renders_all_footage_original(self):
+        # Run #42 geometry: a 27 s moment with a 27 s window. The
+        # slow-motion beat consumes only scene_duration / 1.5 of source,
+        # so the 32 footage beats need 26.92 s — inside the 27 s window.
+        # The render must be all-footage original (no cards, no headline
+        # boxes, no progress bar) with the minimum 32 beats, not the card
+        # split the old full-length count fell back to.
+        original, beats, transition, _ = _original_mode_for(27.0, 27.0)
+        self.assertTrue(original)
+        self.assertEqual(beats, 32)
+        self.assertEqual(beats_for_duration(27.0), 32)
+        self.assertEqual(transition, 0.0)
 
     def test_timeline_requires_hook_on_scene_1_only(self):
         self.assertEqual(

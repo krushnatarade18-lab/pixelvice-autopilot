@@ -516,12 +516,46 @@ def _original_mode_for(duration, distinct_window, beat_count=BEAT_COUNT, has_gam
         transition, scene_duration = _layout_for(duration, distinct_window, 0, beat_count)
         return False, 0, transition, scene_duration
     transition, scene_duration = _layout_for(duration, distinct_window, beat_count, beat_count)
-    if distinct_window + 0.10 >= beat_count * scene_duration:
+    # The slow-motion beat (the middle footage beat) consumes only
+    # scene_duration / SLOWMO_FACTOR of source, so the footage fits when
+    # (beat_count - 1) * scene_duration + scene_duration / SLOWMO_FACTOR
+    # is inside the window. Counting that beat at full length wrongly
+    # rejected short moments into the card split: a 27 s window needs
+    # 27.2 s at full length but only 26.92 s with the slow-mo saving —
+    # run #42 (11 Dec 2026) rendered cards + headline boxes on a daily
+    # moment that should have been all-footage original.
+    footage_seconds = ((beat_count - 1) * scene_duration
+                       + scene_duration / SLOWMO_FACTOR) if beat_count > 0 else 0.0
+    if distinct_window + 0.10 >= footage_seconds:
         return True, beat_count, transition, scene_duration
     # Window too short for all-footage: card split (legacy).
     footage_beats = sum(1 for i in range(1, beat_count + 1) if uses_gameplay(i, beat_count, True))
     transition, scene_duration = _layout_for(duration, distinct_window, footage_beats, beat_count)
     return False, footage_beats, transition, scene_duration
+
+
+def caption_pass_command(assembled_video, headline_paths, chain, out_label,
+                         captioned_video, duration):
+    """ffmpeg command for the headline-overlay + word-caption pass.
+
+    The headline PNGs are ``-loop 1`` inputs: they never send EOF. Without
+    an output ``-t`` the filter graph keeps emitting frames past the end
+    of the video and the encode never terminates — run #42 (11 Dec 2026)
+    hung here for 55 min on a 27 s card-split render (the partial output
+    was already 52.6 s long when killed). The ``-t`` bounds the output to
+    the video duration, so the pass always ends; the segment renders and
+    the final mix already carry their own ``-t``. ``duration`` is the
+    Short's target length in seconds.
+    """
+    inputs = ["-i", str(assembled_video)]
+    for headline_png in headline_paths:
+        inputs += ["-loop", "1", "-i", str(headline_png)]
+    return (["ffmpeg", "-y"] + inputs + [
+        "-filter_complex", chain,
+        "-map", f"[{out_label}]", "-map", "0:a",
+        "-t", f"{float(duration):.3f}",
+        "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+        "-c:a", "copy", str(captioned_video)])
 
 
 def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root, narration_script=None,
@@ -572,14 +606,21 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         duration, distinct_window, len(beats), bool(gameplay_clips))
     # No-loop gate: the distinct gameplay window must cover every footage
     # beat exactly once (all beats in original mode, 28 with the card split),
-    # so the window must be at least footage_beats * scene_duration;
-    # otherwise fail loudly instead of looping the same frames (the 9 Dec
-    # 2026 bug: a 15s clip stretched to 50s by replaying the same frames).
-    if gameplay_clips and distinct_window + 0.10 < footage_beats * scene_duration:
+    # so the window must be at least the source the beats actually consume.
+    # That is (footage_beats - 1) * scene_duration + scene_duration /
+    # SLOWMO_FACTOR: the slow-motion beat plays at 2/3 speed and consumes
+    # less source. Counting it at full length wrongly rejected short
+    # moments (27 s, run #42) that fit. Otherwise fail loudly instead of
+    # looping the same frames (the 9 Dec 2026 bug: a 15s clip stretched
+    # to 50s by replaying the same frames).
+    footage_seconds = footage_beats * scene_duration
+    if footage_beats > 0:
+        footage_seconds -= scene_duration * (1 - 1 / SLOWMO_FACTOR)
+    if gameplay_clips and distinct_window + 0.10 < footage_seconds:
         raise RuntimeError(
             f"Not enough distinct footage to fill {duration:.1f}s without looping: "
             f"window is {distinct_window:.1f}s but {footage_beats} footage beats need "
-            f"{footage_beats * scene_duration:.1f}s. Pick a longer moment or a shorter Short."
+            f"{footage_seconds:.1f}s. Pick a longer moment or a shorter Short."
         )
     # Contiguous cursor: footage beats consume the window in order, each
     # slice exactly as long as requested, never revisiting a source second.
@@ -750,6 +791,8 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
     }, indent=2, ensure_ascii=False), encoding="utf-8")
 
     assembled_video = Path(temp_root) / "assembled_video.mp4"
+    print(f"Assembling {len(segment_paths)} segments"
+          f" (transition={transition:.2f}s)...", flush=True)
     if transition > 0:
         # Cinematic transitions: cross-dissolve every cut (xfade video +
         # acrossfade audio, chained). Offsets step by the visible scene
@@ -801,14 +844,10 @@ def render_heavy_short(topic, audio_path, gameplay_clips, output_path, temp_root
         chain = ""
     if chain:
         captioned_video = Path(temp_root) / "captioned_video.mp4"
-        inputs = ["-i", str(assembled_video)]
-        for headline_png in headline_paths:
-            inputs += ["-loop", "1", "-i", str(headline_png)]
-        _run(["ffmpeg", "-y"] + inputs + [
-            "-filter_complex", chain,
-            "-map", f"[{out_label}]", "-map", "0:a",
-            "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-            "-c:a", "copy", str(captioned_video)])
+        print("Applying headline overlays + word captions...", flush=True)
+        _run(caption_pass_command(assembled_video, headline_paths, chain,
+                                  out_label, captioned_video, duration))
+        print("Captions done.", flush=True)
 
     bed = Path(temp_root) / "original_sfx_bed.wav"
     _make_original_audio_bed(bed, duration, len(beats))
