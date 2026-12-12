@@ -26,7 +26,11 @@ DEFAULT_MODELS = ("gemini-3.6-flash", "gemini-2.5-flash", "gemini-2.0-flash")
 MIN_SCORE = 60.0
 MIN_SECONDS = 15.0
 MAX_SECONDS = 180.0
-TIMEOUT_SECONDS = 240
+TIMEOUT_SECONDS = 600
+# Only the first 30 minutes are analysed (same window as the local
+# detector): a full multi-hour video made Gemini time out on the
+# 12 Dec 2026 CaseOh test.
+ANALYSIS_END_SECONDS = 1800
 
 PROMPT = """Watch this gaming video (screen and audio) and find the single
 best moment for a YouTube Short: the funniest, most unexpected, or most
@@ -95,7 +99,11 @@ def _ask_gemini(video_id, api_key):
     body = json.dumps({
         "contents": [{
             "parts": [
-                {"fileData": {"fileUri": url}},
+                {"fileData": {"fileUri": url},
+                 "videoMetadata": {
+                     "startOffset": "0s",
+                     "endOffset": f"{ANALYSIS_END_SECONDS}s",
+                 }},
                 {"text": PROMPT},
             ]
         }],
@@ -111,19 +119,26 @@ def _ask_gemini(video_id, api_key):
             },
             method="POST",
         )
-        try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as resp:
-                payload = json.loads(resp.read().decode())
-        except urllib.error.HTTPError as exc:
-            # 404 = model not available on this key; try the next one.
-            # Anything else (quota, bad request) will not heal by retrying.
-            print(f"Gemini {model}: HTTP {exc.code}", flush=True)
-            if exc.code == 404:
-                continue
-            return None
-        except Exception as exc:
-            print(f"Gemini {model} failed: {type(exc).__name__}", flush=True)
-            return None
+        payload = None
+        for attempt in (1, 2):
+            try:
+                with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as resp:
+                    payload = json.loads(resp.read().decode())
+                break
+            except urllib.error.HTTPError as exc:
+                # 404 = model not available on this key; try the next one.
+                # Anything else (quota, bad request) will not heal by retrying.
+                print(f"Gemini {model}: HTTP {exc.code}", flush=True)
+                if exc.code == 404:
+                    break
+                return None
+            except Exception as exc:
+                print(f"Gemini {model} attempt {attempt} failed: "
+                      f"{type(exc).__name__}", flush=True)
+                if attempt == 2:
+                    return None
+        if payload is None:
+            continue
         try:
             parts = payload["candidates"][0]["content"]["parts"]
             return "".join(str(part.get("text", "")) for part in parts)
