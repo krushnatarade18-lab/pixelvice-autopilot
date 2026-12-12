@@ -61,6 +61,21 @@ def _zoompan_filter(index, width=W, height=H, frames=None):
     return f"zoompan=z='{zoom}':x='{x}':y='{y}':d=1:s={int(width)}x{int(height)}:fps={FPS}"
 
 
+def _motion_filter(index, width=W, height=H, frames=None, steady=False):
+    """Per-scene camera motion.
+
+    Legacy beat edit: aggressive punch zoom (see _zoompan_filter).
+    Steady (reference copy, Krishna 12 Dec 2026): NO motion at all —
+    one continuous shot exactly like the live stream / reference, so
+    the screen stays in one place ("screen ek jagah tiki hui nahi hai"
+    was his complaint about the punch zooms + cuts). A plain scale to
+    the zone size; the only motion is the source's own.
+    """
+    if steady:
+        return f"scale={int(width)}:{int(height)}:flags=lanczos"
+    return _zoompan_filter(index, width, height, frames=frames)
+
+
 def scene_duration_for(duration, beat_count=BEAT_COUNT):
     """Scene length snapped to a whole number of frames at FPS.
 
@@ -656,7 +671,7 @@ def final_audio_mix_filters(duration, peak_start=None, peak_end=None,
         # the number of inputs (3) — a -9.5 dB cut that made run #44
         # measure -25 LUFS. The voice is already loudnormed to -16; the
         # mix must not re-attenuate it.
-        f"{voice_chain}[{voice_label}][duckedgame][duckedfx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.94[a]"
+        f"{voice_chain}[{voice_label}][duckedgame][duckedfx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.94:level=false[a]"
     )
 
 
@@ -685,17 +700,30 @@ def final_audio_mix_filters_narration_free(duration, loudnorm_measured=None):
     # VOICE ENHANCER (Krishna, 11 Dec 2026, FINAL): the creator's voice
     # must be VERY LOUD, big and clearly understandable — sitting above
     # the game audio and the music bed, never buried under them. The
-    # chain: noise reduction (afftdn) -> clarity/presence EQ (+4 dB at
-    # 3 kHz, mud cut at 200 Hz) -> compressor (evens quiet and loud
-    # words) -> linear loudnorm -> limiter at the mix output. The clip's
-    # audio is one mixed stream (voice + game together), so the presence
-    # boost lifts the voice band above the game rumble; the bed is
-    # sidechain-ducked under the voice.
+    # chain: noise reduction (afftdn) -> clarity/presence EQ -> mud cut
+    # -> compressor (evens quiet and loud words) -> linear loudnorm ->
+    # limiter at the mix output. The clip's audio is one mixed stream
+    # (voice + game together), so the presence boost lifts the voice
+    # band above the game rumble; the bed is sidechain-ducked under it.
+    # HISS FIX (Krishna, 12 Dec 2026): the first test video hissed
+    # ("puss piss ki voice"). Causes, measured: (1) the bed's white-
+    # noise whoosh on every one of the 31 scene cuts — gone now that
+    # the steady edit has one scene and no cuts; (2) the quiet creator
+    # audio needs ~+17 dB to reach -14 LUFS, lifting its own hiss
+    # floor; (3) a +4 dB presence boost and ratio-4 compression lifted
+    # HF further, and the limiter's auto-level (level=true default)
+    # boosted the mix back over 0 dBTP (+0.11 measured). Now: stronger
+    # noise reduction (nr=15; measured overall 8 kHz+ RMS ~-47 dB vs
+    # -44 before, pause hiss gated to ~-90 dB), presence +2 dB, ratio
+    # 3, and alimiter level=false with a 0.84 ceiling (~-1.5 dB) so
+    # true peak stays under 0 after the AAC encode. The voice stays
+    # loud (loudnorm + the -14 LUFS final target) but clean, like the
+    # live stream.
     voice_enhancer = (
-        "highpass=f=80,afftdn=nr=12:nf=-30,"
-        "equalizer=f=3000:width_type=o:width=1.5:g=4,"
+        "highpass=f=80,afftdn=nr=15:nf=-30,"
+        "equalizer=f=3000:width_type=o:width=1.5:g=2,"
         "equalizer=f=200:width_type=o:width=1:g=-3,"
-        "acompressor=threshold=-18dB:ratio=4:attack=5:release=100,"
+        "acompressor=threshold=-18dB:ratio=3:attack=5:release=100,"
     )
     # Explicit asplit (the narration-mode mix already does this):
     # feeding [main] to BOTH the sidechaincompress and the amix without
@@ -711,7 +739,7 @@ def final_audio_mix_filters_narration_free(duration, loudnorm_measured=None):
         f"[1:a]volume=0.38,afade=t=in:st=0:d=0.8,"
         f"afade=t=out:st={max(0, duration-1.2):.3f}:d=1.2[fxraw];"
         "[fxraw][mainkey]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=280[duckedfx];"
-        "[main][duckedfx]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.94[a]"
+        "[main][duckedfx]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.84:level=false[a]"
     )
 
 
@@ -746,7 +774,7 @@ def apply_loudness_target(path, target_i=-14.0, timeout=FFMPEG_MEASURE_TIMEOUT):
     try:
         _run(["ffmpeg", "-y", "-i", str(path),
               "-map", "0:v", "-map", "0:a",
-              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.94",
+              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:level=false",
               "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
               "-ar", "48000", "-ac", "2", str(tmp)],
              timeout=timeout, label="loudness target")
@@ -956,14 +984,23 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
             raise ValueError(f"Render target duration {duration}s is outside 15-180s.")
     else:
         duration = min(180.0, max(45.0, narration_seconds))
+    # Steady screen (Krishna, 12 Dec 2026): the reference copy is ONE
+    # continuous shot exactly like the live stream / reference — no
+    # 32-beat cuts, no punch zooms, no speed ramp, so the screen stays
+    # in one place. The legacy narration path keeps the beat edit.
+    steady = audio_path is None
     # Variable length (Krishna, 10 Dec 2026): the beat count follows the
     # video length (up to 3 min) so scenes stay ~1.9 s.
-    beats = build_beats(topic, beats_for_duration(duration))
+    beats = build_beats(topic, 1 if steady else beats_for_duration(duration))
     source_media_info = {id(clip): probe_video_source(clip["path"]) for clip in gameplay_clips}
     source_durations = {id(clip): validate_gameplay_source(clip, source_media_info[id(clip)]) for clip in gameplay_clips}
     distinct_window = sum(float(c["end_seconds"]) - float(c["start_seconds"]) for c in gameplay_clips)
     original_mode, footage_beats, transition, scene_duration = _original_mode_for(
         duration, distinct_window, len(beats), bool(gameplay_clips))
+    if steady:
+        # One segment, no dissolve: the whole moment in a single shot.
+        transition = 0.0
+        scene_duration = scene_duration_for(duration, 1)
     # No-loop gate: the distinct gameplay window must cover every footage
     # beat exactly once (all beats in original mode, 28 with the card split),
     # so the window must be at least the source the beats actually consume.
@@ -1004,7 +1041,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
 
     footage_indices = [i for i in range(1, len(beats) + 1) if _is_footage(i)]
     slowmo_beat = None
-    if footage_indices:
+    if footage_indices and not steady:
         middle = (len(beats) + 1) / 2
         slowmo_beat = min(footage_indices, key=lambda i: abs(i - middle))
     # Two-part layout (Krishna, 11 Dec 2026): when a facecam box was
@@ -1128,7 +1165,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                     f"[face_scaled][2:v]alphamerge[face_r];"
                     f"[gamesrc]scale={scaled_w}:{scaled_h}:flags=lanczos,crop={margin_w}:{margin_h}:{crop_x}:{crop_y},fps={FPS},"
                     + slowmo
-                    + f"{_zoompan_filter(index, width, game_zone_h, frames=frames)},"
+                    + f"{_motion_filter(index, width, game_zone_h, frames=frames, steady=steady)},"
                     f"{premium_grade_filters()},setsar=1[game];"
                     "[face_r][game]vstack=inputs=2[stacked];"
                     "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
@@ -1138,7 +1175,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                 video_filter = (
                     f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},fps={FPS},"
                     + slowmo
-                    + f"{_zoompan_filter(index, width, height, frames=frames)},"
+                    + f"{_motion_filter(index, width, height, frames=frames, steady=steady)},"
                     f"{premium_grade_filters()},setsar=1[base];"
                     "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
                     "[base][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
@@ -1157,7 +1194,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                 "-f", "lavfi", "-t", f"{scene_duration:.3f}", "-i",
                 "anullsrc=channel_layout=stereo:sample_rate=48000",
                 "-t", f"{scene_duration:.3f}", "-filter_complex",
-                f"[0:v]scale={int(width * 1.1) // 2 * 2}:{int(height * 1.1) // 2 * 2}:flags=lanczos,{_zoompan_filter(index, width, height, frames=frames)},"
+                f"[0:v]scale={int(width * 1.1) // 2 * 2}:{int(height * 1.1) // 2 * 2}:flags=lanczos,{_motion_filter(index, width, height, frames=frames, steady=steady)},"
                 f"{premium_grade_filters()},setsar=1,format=yuv420p[v];"
                 f"[1:a]atrim=duration={scene_duration:.3f},asetpts=PTS-STARTPTS[seg_audio]",
                 "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS),
@@ -1197,7 +1234,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
             "agreement_reference": clip.get("agreement_reference", "") if clip else None,
             "source_in_seconds": round(source_seek, 3) if source_seek is not None else None,
             "source_out_seconds": round(source_seek + source_duration, 3) if source_seek is not None and source_duration is not None else None,
-            "motion": motion_preset_for_scene(index),
+            "motion": "steady" if steady else motion_preset_for_scene(index),
             "hook": index == 1,
             "caption_animation": (
                 "hook_slam_in" if index == 1
@@ -1213,6 +1250,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
     timeline_path = Path(temp_root) / "edit_timeline.json"
     timeline_path.write_text(json.dumps({
         "format": "pixelvice_edit_timeline_v1",
+        "steady": bool(steady),
         "duration_seconds": assembled_seconds,
         "scene_count": len(timeline),
         "scene_change_interval_seconds": round(scene_duration - transition, 3),

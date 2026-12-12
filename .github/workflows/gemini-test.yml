@@ -1,0 +1,32 @@
+name: Gemini Moment Test
+
+# Manual diagnostic only (Krishna, 12 Dec 2026): ask Gemini to watch one
+# YouTube video and print the funny moment it picks. Never uploads.
+on:
+  workflow_dispatch:
+    inputs:
+      video_id:
+        description: YouTube video ID to analyze
+        required: true
+        type: string
+
+jobs:
+  gemini-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Ask Gemini for the funniest moment
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          VIDEO_ID: ${{ inputs.video_id }}
+        run: |
+          python -u - <<'PY'
+          import os
+          from src.gemini_moment import detect_gemini_moment
+          moment = detect_gemini_moment(os.environ["VIDEO_ID"])
+          print("GEMINI_RESULT:", moment)
+          PY

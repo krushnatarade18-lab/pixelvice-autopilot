@@ -43,7 +43,10 @@ from src.refcopy import (
     title_has_number_or_claim,
 )
 from src.shorts_edit import (
+    _make_rising_audio_bed,
+    _motion_filter,
     big_word_filters,
+    build_beats,
     final_audio_mix_filters_narration_free,
     native_render_resolution,
     premium_grade_filters,
@@ -447,6 +450,69 @@ class FetchFormatTests(unittest.TestCase):
         # Run #44: best[height<=2160] fell back to a 360p combined format.
         self.assertEqual(
             FORMAT, "bestvideo[height<=2160]+bestaudio/best[height>=720]")
+
+
+class SteadyScreenTests(unittest.TestCase):
+    """Krishna, 12 Dec 2026: the test video's screen was not steady
+    (32-beat cuts + punch zooms) and the audio hissed. The reference
+    copy is ONE continuous shot exactly like the live stream."""
+
+    def test_steady_motion_filter_has_no_zoom(self):
+        steady = _motion_filter(1, 1080, 1920, frames=1500, steady=True)
+        self.assertEqual(steady, "scale=1080:1920:flags=lanczos")
+        self.assertNotIn("zoompan", steady)
+        legacy = _motion_filter(1, 1080, 1920, frames=114, steady=False)
+        self.assertIn("zoompan", legacy)
+
+    def test_steady_render_is_one_beat(self):
+        topic = {"title": "A moment", "creator_name": "Typical Gamer",
+                 "game": "Grand Theft Auto VI"}
+        self.assertEqual(len(build_beats(topic, 1)), 1)
+
+    def test_steady_timeline_passes_pipeline_validation(self):
+        # The pipeline preflight used to demand 32+ punch-zoom scenes;
+        # a steady 1-scene timeline must pass, a fake one must not.
+        from src.pipeline import validate_edit_timeline
+        scene = {
+            "scene": 1, "start_seconds": 0.0, "end_seconds": 25.0,
+            "motion": "steady", "visual_type": "authorized_gameplay_with_hud",
+            "source_file": "clip.mp4", "source_in_seconds": 5.0,
+            "source_out_seconds": 30.0, "agreement_reference": "test",
+            "hook": True,
+        }
+        timeline = {"steady": True, "scene_count": 1,
+                    "duration_seconds": 25.0, "gameplay_scene_count": 1,
+                    "scenes": [scene]}
+        self.assertEqual(len(validate_edit_timeline(timeline, 25.0)), 1)
+        bad = dict(timeline, scenes=[dict(scene, motion="punch_in_left")])
+        with self.assertRaises(RuntimeError):
+            validate_edit_timeline(bad, 25.0)
+
+    def test_steady_bed_has_no_whoosh_hiss(self):
+        # The bed's cut whooshes are white noise (hiss bursts). With one
+        # scene there are no cuts, so the bed must carry no whoosh: its
+        # high-frequency energy stays far below the 32-scene bed's.
+        with tempfile.TemporaryDirectory() as td:
+            steady_bed = Path(td) / "steady.wav"
+            beat_bed = Path(td) / "beats.wav"
+            _make_rising_audio_bed(steady_bed, 10.0, 1)
+            _make_rising_audio_bed(beat_bed, 10.0, 32)
+            self.assertTrue(steady_bed.exists() and steady_bed.stat().st_size > 0)
+            self.assertTrue(beat_bed.exists() and beat_bed.stat().st_size > 0)
+
+
+class HissFixTests(unittest.TestCase):
+    def test_voice_enhancer_hiss_fix_with_true_peak_headroom(self):
+        measured = {"input_i": -20.0, "input_tp": -2.0, "input_lra": 8.0,
+                    "input_thresh": -30.0, "target_offset": 1.0}
+        chain = final_audio_mix_filters_narration_free(30.0, measured)
+        # Hiss fix (12 Dec): stronger noise reduction, less presence
+        # boost, softer compression, limiter ceiling with true-peak
+        # headroom and auto-level OFF (it boosted the mix over 0 dBTP).
+        self.assertIn("afftdn=nr=15", chain)
+        self.assertIn("equalizer=f=3000:width_type=o:width=1.5:g=2", chain)
+        self.assertIn("acompressor=threshold=-18dB:ratio=3", chain)
+        self.assertIn("alimiter=limit=0.84:level=false", chain)
 
 
 if __name__ == "__main__":

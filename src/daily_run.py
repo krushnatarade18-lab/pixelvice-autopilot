@@ -314,6 +314,48 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_scor
     return None
 
 
+def gemini_top_moment(video_id, video_path):
+    """Gemini-watched funny moment as a detect_top_moment-shaped dict.
+
+    Krishna, 12 Dec 2026: a real AI that watches the video picks the
+    funny part; the local energy/transcript detector is the fallback.
+    Returns None when Gemini is unavailable or unsure — never blocks.
+    """
+    try:
+        from src.gemini_moment import detect_gemini_moment
+    except ImportError:
+        from gemini_moment import detect_gemini_moment
+    total = _duration(video_path)
+    found = detect_gemini_moment(video_id, total_seconds=total)
+    if not found:
+        return None
+    start, end = found["clip_start_seconds"], found["clip_end_seconds"]
+    segments = transcribe_media(video_path, start, end)
+    usable, reason = transcript_is_usable(segments)
+    if not usable:
+        print(f"Gemini moment rejected: transcript {reason}; "
+              "using the local detector.")
+        return None
+    return {
+        "clip_start_seconds": start,
+        "clip_end_seconds": end,
+        "total_seconds": round(total, 2),
+        "transcript_usable": usable,
+        "transcript_reject_reason": "",
+        "transcript_status": reason,
+        "transcript_excerpt": " ".join(
+            str(seg.get("text", "")).strip() for seg in segments)[:500],
+        "funny_moment_confirmed": True,
+        "moment_power_score": found["score"],
+        "moment_signals": {"gemini_reason": found["reason"],
+                           "gemini_hook": found["hook"]},
+        "moment_reject_reason": "",
+        "reaction_cues": ["gemini watched the video and picked this moment"],
+        "ai_highlight_score": found["score"],
+        "source_height": _probe_height(video_path),
+    }
+
+
 def _probe_height(path):
     """Video height via ffprobe, or None when it cannot be probed."""
     try:
@@ -459,10 +501,12 @@ def run_main_path(audio_override=None):
         moment = None
         clip_path = None
         try:
-            moment = detect_top_moment(
-                video_path,
-                source_score=candidate.get("audience_response_score"),
-                heatmap=heatmap)
+            moment = gemini_top_moment(video_id, video_path)
+            if moment is None:
+                moment = detect_top_moment(
+                    video_path,
+                    source_score=candidate.get("audience_response_score"),
+                    heatmap=heatmap)
             if moment is None:
                 print(f"No usable moment detected in {video_id}; trying the next candidate.")
                 continue

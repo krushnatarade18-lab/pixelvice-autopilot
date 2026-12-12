@@ -375,10 +375,20 @@ def get_licensed_gameplay_clips():
 
 def validate_edit_timeline(timeline, actual_duration, transition_seconds=0.0):
     scenes = timeline.get("scenes", [])
-    if timeline.get("scene_count") != len(scenes) or len(scenes) < BEAT_COUNT:
+    # Steady reference copy (Krishna, 12 Dec 2026): ONE continuous shot
+    # exactly like the live stream — a single scene, motion "steady",
+    # no cuts or punch zooms. The legacy beat edit still needs its
+    # 32+ timed scenes.
+    steady = bool(timeline.get("steady"))
+    if steady:
+        if timeline.get("scene_count") != len(scenes) or len(scenes) != 1:
+            raise RuntimeError(
+                f"Preflight failed: steady edit must be exactly 1 scene, got {len(scenes)}.")
+    elif timeline.get("scene_count") != len(scenes) or len(scenes) < BEAT_COUNT:
         raise RuntimeError(f"Preflight failed: expected at least {BEAT_COUNT} timed editorial scenes, got {len(scenes)}.")
     previous_end = 0.0
-    allowed_motion = {"punch_in_left", "punch_in_right", "punch_out_left", "punch_out_right"}
+    allowed_motion = {"steady"} if steady else {
+        "punch_in_left", "punch_in_right", "punch_out_left", "punch_out_right"}
     for expected_scene, scene in enumerate(scenes, 1):
         start = float(scene.get("start_seconds", -1))
         end = float(scene.get("end_seconds", -1))
