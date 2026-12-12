@@ -438,6 +438,15 @@ def build_topic(candidate, moment, fingerprint, game):
         creator, game,
         signals.get("gemini_reason", "") or what_happened,
         signals.get("gemini_hook", ""), excerpt)
+    if not ai_title:
+        try:
+            from src.gemini_moment import gemini_title
+        except ImportError:
+            from gemini_moment import gemini_title
+        ai_title = gemini_title(
+            creator, game,
+            signals.get("gemini_reason", "") or what_happened,
+            signals.get("gemini_hook", ""), excerpt)
     return {
         "groq_title": ai_title or "",
         "title": f"A standout {game} moment from {creator}",

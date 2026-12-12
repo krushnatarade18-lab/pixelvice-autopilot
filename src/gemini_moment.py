@@ -154,6 +154,48 @@ def _ask_gemini(video_id, api_key):
     return None
 
 
+def gemini_title(creator, game, reason, hook, excerpt):
+    """Reference-style Shorts title from Gemini (Groq signup was
+    blocked 12 Dec 2026; same free key, text-only call). None on fail."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    prompt = (
+        "Write ONE YouTube Shorts title for a gaming clip. Style: bold "
+        "claim, specific, curiosity, under 60 characters, no clickbait "
+        "lies, no hashtags, no emojis. Examples: 'I ranked up 1593% in "
+        "ONE GAME', 'He screamed so loud the mic broke'.\n"
+        f"Creator: {creator}\nGame: {game}\nWhat happens: {reason}\n"
+        f"Creator's first excited words: {hook}\n"
+        f"Transcript excerpt: {excerpt[:300]}\n"
+        "Reply with ONLY the title text."
+    )
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.7},
+    }).encode()
+    for model in _models():
+        request = urllib.request.Request(
+            f"{API_BASE}/{model}:generateContent", data=body, method="POST",
+            headers={"Content-Type": "application/json",
+                     "x-goog-api-key": api_key})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as resp:
+                payload = json.loads(resp.read().decode())
+            parts = payload["candidates"][0]["content"]["parts"]
+            title = "".join(str(p.get("text", "")) for p in parts).strip()
+        except Exception as exc:
+            print(f"Gemini title {model} failed: {type(exc).__name__}",
+                  flush=True)
+            continue
+        title = title.strip('"').splitlines()[0].strip() if title else ""
+        if 10 <= len(title) <= 90:
+            print(f"Gemini title: {title}", flush=True)
+            return title
+        return None
+    return None
+
+
 def detect_gemini_moment(video_id, total_seconds=None):
     """Best funny moment per Gemini, or None (caller falls back)."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()

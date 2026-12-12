@@ -26,7 +26,10 @@ jobs:
         run: |
           python -u - <<'PY'
           import os
-          from src.gemini_moment import detect_gemini_moment
+          from src.gemini_moment import detect_gemini_moment, gemini_title
           moment = detect_gemini_moment(os.environ["VIDEO_ID"])
           print("GEMINI_RESULT:", moment)
+          if moment:
+              print("GEMINI_TITLE:", gemini_title(
+                  "CaseOh", "GTA 6", moment["reason"], moment["hook"], ""))
           PY
