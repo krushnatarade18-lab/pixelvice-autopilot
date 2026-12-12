@@ -341,7 +341,19 @@ def transcribe_words(path, script=None):
 
 
 def transcribe_media(path, start, duration):
-    """Transcribe only a permission-cleared time range with a small English model."""
+    """Transcribe a time range. Groq Whisper-large first (Krishna,
+    12 Dec 2026 — perfect captions), local tiny model as fallback."""
+    try:
+        from src.groq_tools import transcribe_with_groq
+    except ImportError:
+        try:
+            from groq_tools import transcribe_with_groq
+        except ImportError:
+            transcribe_with_groq = None
+    if transcribe_with_groq is not None:
+        segments = transcribe_with_groq(path, start, duration)
+        if segments:
+            return segments
     global _WHISPER_MODEL
     if _WHISPER_MODEL is None:
         _ensure_whisper_model()

@@ -680,6 +680,12 @@ def build_reference_title(topic, moment=None):
     """
     creator = str(topic.get("creator_name", "") or "").strip()
     game = str(topic.get("game", "Gaming") or "Gaming").strip()
+    # Groq-written title (Krishna, 12 Dec 2026) wins when present —
+    # it is built from what Gemini actually saw in the moment.
+    groq = str(topic.get("groq_title", "") or "").strip()
+    if groq:
+        title = f"{groq} | {creator}" if creator and creator.lower() not in groq.lower() else groq
+        return title[:100].rsplit(" ", 1)[0] if len(title) > 100 else title
     transcript = ""
     source_title = str(topic.get("source_title", "") or "").strip()
     if moment:

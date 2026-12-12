@@ -330,7 +330,7 @@ def gemini_top_moment(video_id, video_path):
     if not found:
         return None
     start, end = found["clip_start_seconds"], found["clip_end_seconds"]
-    segments = transcribe_media(video_path, start, end)
+    segments = transcribe_media(video_path, start, end - start)
     usable, reason = transcript_is_usable(segments)
     if not usable:
         print(f"Gemini moment rejected: transcript {reason}; "
@@ -426,7 +426,20 @@ def build_topic(candidate, moment, fingerprint, game):
     # and the render QC can enforce them. The game claim is only honest
     # because the candidate passed is_gta_relevant() before download.
     clip_seconds = float(moment["clip_end_seconds"] - moment["clip_start_seconds"])
+    # Groq title from the Gemini moment description (12 Dec 2026);
+    # None without a key — the reference title builder still runs.
+    signals = moment.get("moment_signals") or {}
+    ai_title = None
+    try:
+        from src.groq_tools import groq_title
+    except ImportError:
+        from groq_tools import groq_title
+    ai_title = groq_title(
+        creator, game,
+        signals.get("gemini_reason", "") or what_happened,
+        signals.get("gemini_hook", ""), excerpt)
     return {
+        "groq_title": ai_title or "",
         "title": f"A standout {game} moment from {creator}",
         "game": game,
         "category": "top_video_moment",
