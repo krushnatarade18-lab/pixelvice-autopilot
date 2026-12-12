@@ -16,6 +16,7 @@ environment variable (a GitHub Actions secret) and is never printed.
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -127,9 +128,14 @@ def _ask_gemini(video_id, api_key):
                 break
             except urllib.error.HTTPError as exc:
                 # 404 = model not available on this key; try the next one.
-                # Anything else (quota, bad request) will not heal by retrying.
+                # 429/503 = busy/quota blip; wait and retry, then next model.
                 print(f"Gemini {model}: HTTP {exc.code}", flush=True)
                 if exc.code == 404:
+                    break
+                if exc.code in (429, 503):
+                    if attempt == 1:
+                        time.sleep(30)
+                        continue
                     break
                 return None
             except Exception as exc:
