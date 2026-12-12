@@ -524,7 +524,11 @@ def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
         duration = max(1.0, float(probe.stdout.strip()))
     except (subprocess.SubprocessError, ValueError, OSError):
         duration = 30.0
-    hook = str(topic.get("source_title") or topic.get("title") or "GTA 6").strip()
+    # Hook = the AI title (short, bold claim), never the long source
+    # title (Krishna, 12 Dec 2026 — professional thumbnail).
+    hook = str(topic.get("groq_title") or topic.get("title")
+               or topic.get("source_title") or "GTA 6").strip()
+    hook = hook.split("|")[0].strip()
     creator = str(topic.get("creator_name", "") or "").strip().upper()
     with tempfile.TemporaryDirectory() as td:
         frame = Path(td) / "frame.jpg"
@@ -541,6 +545,13 @@ def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
         left = (resized.width - 1080) // 2
         top = (resized.height - 1920) // 2
         image = resized.crop((left, top, left + 1080, top + 1920))
+        # Professional pop: saturation + contrast + sharpness, like a
+        # Canva thumbnail preset (free, Pillow only).
+        from PIL import ImageEnhance, ImageFilter
+        image = ImageEnhance.Color(image).enhance(1.35)
+        image = ImageEnhance.Contrast(image).enhance(1.15)
+        image = ImageEnhance.Brightness(image).enhance(1.05)
+        image = image.filter(ImageFilter.UnsharpMask(radius=2, percent=120))
         overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
         draw.rectangle((0, 1100, 1080, 1920), fill=(4, 10, 30, 185))
@@ -586,7 +597,7 @@ def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
         draw.rounded_rectangle((80, 1740, 80 + 330, 1810), radius=18, fill=gold)
         draw.text((105, 1755), "GTA 6", font=get_font(52, bold=True), fill=(10, 10, 30))
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-        image.save(output_path, "JPEG", quality=88)
+        image.save(output_path, "JPEG", quality=92)
     return Path(output_path)
 
 
