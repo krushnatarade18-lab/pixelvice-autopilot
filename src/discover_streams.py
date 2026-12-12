@@ -49,7 +49,7 @@ def handle_value(channel):
 
 def creator_search_plan(channels, max_results=DEFAULT_RESULTS_PER_KIND):
     """Build separate live and recent searches for each named creator."""
-    limit = min(10, max(1, int(max_results)))
+    limit = min(25, max(1, int(max_results)))
     plan = []
     for channel in channels[:MAX_CHANNELS]:
         handle = handle_value(channel)
@@ -135,7 +135,13 @@ def discover():
     config = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
     channels = enabled_channels(config)
     plan = creator_search_plan(
-        channels, config.get("max_results_per_creator_per_search", DEFAULT_RESULTS_PER_KIND)
+        channels,
+        # Krishna, 12 Dec 2026: sab creators ke video aane chahiye,
+        # sirf naye nahi — 3-5 din purane bhi chalenge. 15 recent
+        # uploads per creator covers roughly the last 5 days.
+        config.get("max_results_per_creator_per_search",
+                   config.get("max_results_per_search",
+                              DEFAULT_RESULTS_PER_KIND))
     )
     candidates, seen, discovery_errors = [], set(), []
     api_key = os.getenv("YOUTUBE_DATA_API_KEY")
@@ -209,12 +215,19 @@ def discover():
                 )
 
         if candidates:
-            ids = [item["video_id"] for item in candidates[:50]]
+            # Stats for ALL candidates (10 creators x 15 = up to 150),
+            # batched 50 per call (1 quota unit each).
+            stats_by_id = {}
             try:
-                response = youtube.videos().list(
-                    part="snippet,statistics,contentDetails", id=",".join(ids)
-                ).execute()
-                stats_by_id = {video["id"]: video for video in response.get("items", [])}
+                all_ids = [item["video_id"] for item in candidates]
+                for i in range(0, len(all_ids), 50):
+                    response = youtube.videos().list(
+                        part="snippet,statistics,contentDetails",
+                        id=",".join(all_ids[i:i + 50])
+                    ).execute()
+                    stats_by_id.update(
+                        {video["id"]: video
+                         for video in response.get("items", [])})
                 for candidate in candidates:
                     video = stats_by_id.get(candidate["video_id"], {})
                     stats = video.get("statistics", {})

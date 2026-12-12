@@ -149,5 +149,6 @@
     "gaming streamer hilarious fail",
     "gaming livestream serious discussion"
   ],
-  "max_results_per_search": 10
+  "max_results_per_search": 10,
+  "max_results_per_creator_per_search": 15
 }

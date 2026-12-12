@@ -76,7 +76,9 @@ def _cookies_file():
     cookie_path.chmod(0o600)
     cookie_path.write_text(raw, encoding="utf-8")
     return cookie_path
-MAX_CANDIDATES = 3
+# Krishna, 12 Dec 2026: sab 10 creators ko mauka mile — pehle 3 fail
+# ho jaye to agle creators bhi try ho, sirf ek creator par atke nahi.
+MAX_CANDIDATES = 6
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF_SECONDS = 30
 
