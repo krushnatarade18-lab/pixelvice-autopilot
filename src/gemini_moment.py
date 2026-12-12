@@ -137,6 +137,7 @@ def detect_gemini_moment(video_id, total_seconds=None):
     """Best funny moment per Gemini, or None (caller falls back)."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key or not video_id:
+        print("Gemini skipped: no GEMINI_API_KEY set.", flush=True)
         return None
     print(f"Asking Gemini to watch {video_id} and find the funniest moment...",
           flush=True)
