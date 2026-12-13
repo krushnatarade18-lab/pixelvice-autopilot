@@ -137,8 +137,10 @@ def discover():
     plan = creator_search_plan(
         channels,
         # Krishna, 12 Dec 2026: sab creators ke video aane chahiye,
-        # sirf naye nahi — 3-5 din purane bhi chalenge. 15 recent
-        # uploads per creator covers roughly the last 5 days.
+        # sirf naye nahi — 3-5 din purane bhi chalenge. 25 recent
+        # uploads per creator (13 Dec: run #52 gated only 6 of 150
+        # as GTA 6; a wider window gives every creator a real chance
+        # without loosening the GTA 6 gate itself).
         config.get("max_results_per_creator_per_search",
                    config.get("max_results_per_search",
                               DEFAULT_RESULTS_PER_KIND))
@@ -215,7 +217,7 @@ def discover():
                 )
 
         if candidates:
-            # Stats for ALL candidates (10 creators x 15 = up to 150),
+            # Stats for ALL candidates (10 creators x 25 = up to 250),
             # batched 50 per call (1 quota unit each).
             stats_by_id = {}
             try:

@@ -11,6 +11,10 @@ on:
         description: "Comma-separated video IDs to probe"
         required: false
         default: "efmdUD_zk6k,AqOPfUGcfPc"
+      mode:
+        description: "diag = probe combos; verify = production download_candidate on first video ID"
+        required: false
+        default: "diag"
 
 permissions:
   contents: read
@@ -32,11 +36,20 @@ jobs:
           sudo apt-get install -y ffmpeg
           python -m pip install --upgrade pip
           pip install "yt-dlp==2026.12.6" "bgutil-ytdlp-pot-provider==2.0.2"
+      - name: Verify production download path
+        if: inputs.mode == 'verify'
+        env:
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+        run: |
+          VID=$(echo "${{ inputs.videos }}" | cut -d, -f1)
+          python -u tools/verify_download.py --video-id "$VID"
       - name: Probe without PO token server
+        if: inputs.mode != 'verify'
         env:
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: python -u tools/download_diag.py --phase nopot --videos "${{ inputs.videos }}"
       - name: Start bgutil PO token server
+        if: inputs.mode != 'verify'
         run: |
           git clone --single-branch --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /tmp/bgutil
           cd /tmp/bgutil/server
@@ -50,6 +63,7 @@ jobs:
           done
           tail -3 /tmp/bgutil-server.log
       - name: Probe with PO token server and section-download winners
+        if: inputs.mode != 'verify'
         env:
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: python -u tools/download_diag.py --phase pot --download-best --videos "${{ inputs.videos }}"

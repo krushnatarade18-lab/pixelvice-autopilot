@@ -81,18 +81,42 @@ class FetchTopVideoTests(unittest.TestCase):
                 self.assertFalse(arg.startswith("--cookies"),
                                  f"cookie flag leaked into yt-dlp call: {cmd}")
 
-    def test_download_uses_po_token_player_clients(self):
+    def test_download_uses_default_clients_first(self):
+        # 13 Dec 2026 (run #52 + download-diag 49068508218): the old
+        # forced mweb,tv,web combo collapsed to 360p-only formats;
+        # yt-dlp default clients + cookies returned 1440p and a
+        # verified download. First attempt must NOT force a client.
         fake = FakeYtDlp([0])
         with patch.object(fetch, "_run_yt_dlp", fake):
             path = fetch.download_candidate(
                 candidate("vid1"), dest_dir=self.downloads, attempts=1, backoff_seconds=0)
         self.assertIsNotNone(path)
         self.assertEqual(len(fake.calls), 1)
-        cmd = fake.calls[0]
-        self.assertIn("--extractor-args", cmd)
-        self.assertEqual(cmd[cmd.index("--extractor-args") + 1],
-                         "youtube:player_client=mweb,tv,web")
+        self.assertNotIn("--extractor-args", fake.calls[0])
         self._check_plain_command(fake.calls)
+
+    def test_download_chain_falls_back_through_combos(self):
+        fake = FakeYtDlp([1, 1, 1, 0])
+        with patch.dict(os.environ, {fetch.COOKIES_ENV_VAR: "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tFALSE\t1\tSID\tx\n"}):
+            with patch.object(fetch, "_run_yt_dlp", fake):
+                path = fetch.download_candidate(
+                    candidate("vid1"), dest_dir=self.downloads,
+                    attempts=len(fetch.DOWNLOAD_CHAIN), backoff_seconds=0)
+        self.assertIsNotNone(path)
+        self.assertEqual(len(fake.calls), 4)
+        # 1: defaults+cookies, 2: web_safari+cookies,
+        # 3: legacy mweb,tv,web+cookies, 4: defaults, no cookies.
+        self.assertNotIn("--extractor-args", fake.calls[0])
+        self.assertIn("--cookies", fake.calls[0])
+        self.assertEqual(
+            fake.calls[1][fake.calls[1].index("--extractor-args") + 1],
+            "youtube:player_client=web_safari")
+        self.assertIn("--cookies", fake.calls[1])
+        self.assertEqual(
+            fake.calls[2][fake.calls[2].index("--extractor-args") + 1],
+            "youtube:player_client=mweb,tv,web")
+        self.assertNotIn("--extractor-args", fake.calls[3])
+        self.assertNotIn("--cookies", fake.calls[3])
 
     def test_download_uses_cookies_secret_when_set(self):
         fake = FakeYtDlp([0])
@@ -116,8 +140,7 @@ class FetchTopVideoTests(unittest.TestCase):
         self.assertEqual(seen["mode"], "0o600")
         self.assertFalse(Path(seen["path"]).exists(),
                          "cookies temp file must be deleted after the attempts")
-        self.assertIn("youtube:player_client=mweb,tv,web",
-                      fake.calls[0][fake.calls[0].index("--extractor-args") + 1])
+        self.assertNotIn("--extractor-args", fake.calls[0])
 
     def test_download_plain_without_cookies_secret(self):
         fake = FakeYtDlp([0])
@@ -145,8 +168,9 @@ class FetchTopVideoTests(unittest.TestCase):
     def test_format_string_is_best_quality_up_to_4k(self):
         # Ultra-max (9 Dec 2026): download the creator's own quality, up
         # to 2160p. The old 720p cap threw away quality for no reason.
-        self.assertEqual(fetch.FORMAT,
-                         "bestvideo[height<=2160]+bestaudio/best[height>=720]")
+        self.assertEqual(
+            fetch.FORMAT,
+            "bestvideo[height<=2160][height>=720]+bestaudio/best[height>=720]")
 
     def test_retry_succeeds_on_third_attempt(self):
         fake = FakeYtDlp([1, 1, 0])

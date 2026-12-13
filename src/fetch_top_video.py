@@ -54,7 +54,33 @@ RANKED = RANKED_PATH
 # a live VOD — 360p — even though 1080p/1440p separate streams existed
 # and the live was 4K. A combined format below 720p is worse than no
 # download at all (the quality gate would reject it anyway).
-FORMAT = "bestvideo[height<=2160]+bestaudio/best[height>=720]"
+# 13 Dec 2026: require >=720p in BOTH branches. The old first branch
+# (bestvideo[height<=2160]) could pick a 360p video-only stream when a
+# client returned nothing better, wasting the attempt on a download the
+# quality gate then rejects.
+FORMAT = "bestvideo[height<=2160][height>=720]+bestaudio/best[height>=720]"
+# Download fallback chain: (player_client or None for yt-dlp defaults,
+# use_cookies). Proven on the runner 13 Dec 2026 (download-diag run
+# 49068508218) after run #52 failed all 6 candidates with "Requested
+# format is not available":
+#   - The old forced mweb,tv,web combo now returns only 5 formats,
+#     max 360p/640p combined (tv: "page needs to be reloaded", web:
+#     SABR-only/crash, mweb: reduced set) — the selector rightly fails.
+#   - yt-dlp DEFAULT clients + the owner's cookies returned full
+#     formats (1440p/1920p video-only) and a real section download
+#     verified at 2560x1440. Cookies are NOT expired (expiry 2028);
+#     without cookies every client hits the bot check on the runner IP.
+#   - web_safari + cookies also worked (1080p combined, verified).
+#   - The bgutil PO-token server made no difference either way.
+# Defaults first (yt-dlp maintains that list as YouTube changes),
+# then web_safari, then the legacy combo, then defaults without
+# cookies in case the secret ever goes stale and poisons the session.
+DOWNLOAD_CHAIN = (
+    (None, True),
+    ("web_safari", True),
+    ("mweb,tv,web", True),
+    (None, False),
+)
 # Env var holding the exported Netscape cookies.txt (GitHub secret
 # YOUTUBE_COOKIES). Unset/empty means plain download, as before.
 COOKIES_ENV_VAR = "YOUTUBE_COOKIES"
@@ -79,8 +105,8 @@ def _cookies_file():
 # Krishna, 12 Dec 2026: sab 10 creators ko mauka mile — pehle 3 fail
 # ho jaye to agle creators bhi try ho, sirf ek creator par atke nahi.
 MAX_CANDIDATES = 6
-MAX_ATTEMPTS = 3
-RETRY_BACKOFF_SECONDS = 30
+MAX_ATTEMPTS = len(DOWNLOAD_CHAIN)  # one try per chain combo
+RETRY_BACKOFF_SECONDS = 10  # chain combos differ; no long wait needed
 
 
 def load_ranked_candidates(path=None):
@@ -146,20 +172,19 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
                        backoff_seconds=RETRY_BACKOFF_SECONDS):
     """Download one candidate with retries. Returns the file Path or None.
 
-    Plain yt-dlp with player clients mweb,tv,web; when the
-    YOUTUBE_COOKIES secret is set, the owner's own exported session
-    cookies are also passed as ``--cookies`` (temp 0600 file, deleted
-    after the attempts, value never logged). A JS runtime is also
-    requested (``--js-runtimes node`` plus the remote ejs components).
-    The clients matter: on the GitHub runner's Azure datacenter IP the
-    old android,ios,tv clients failed every download with "The page
-    needs to be reloaded" even with node+ejs+cookies (runs #30/#31),
-    because the PO-token flow never triggers for them. The bgutil PO
-    token server (started by the daily workflow on 127.0.0.1:4416) plus
-    the bgutil plugin mints GVS PO tokens for mweb/web — debug run
-    48230630742 downloaded 1.05 MiB with exit 0 using exactly these
-    clients. No other credentials, no login, no browser flags. Each
-    failed attempt waits ``backoff_seconds`` before the next try.
+    Tries DOWNLOAD_CHAIN combos in order (attempt N uses chain entry
+    N, cycling if attempts exceed the chain): yt-dlp default clients
+    with the owner's cookies first — proven 13 Dec 2026 after the old
+    forced mweb,tv,web combo collapsed to 360p-only formats and run
+    #52 produced no video. When the YOUTUBE_COOKIES secret is set, the
+    owner's own exported session cookies are passed as ``--cookies``
+    (temp 0600 file, deleted after the attempts, value never logged);
+    without cookies the runner IP hits YouTube's bot check on every
+    client (also proven 13 Dec). A JS runtime is requested
+    (``--js-runtimes node`` plus the remote ejs components). No other
+    credentials, no login, no browser flags. Each failed attempt
+    waits ``backoff_seconds`` before the next combo. A download below
+    the 720p gate is deleted and the next combo is tried.
     """
     video_id = str(candidate.get("video_id", "")).strip()
     if not video_id:
@@ -170,17 +195,23 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
     template = str(dest / "%(id)s.%(ext)s")
     cookies_path = _cookies_file()
     try:
-        for attempt in range(1, max(1, int(attempts)) + 1):
-            print(f"yt-dlp attempt {attempt}/{attempts} for {video_id} "
+        total = max(1, int(attempts))
+        for attempt in range(1, total + 1):
+            clients, use_cookies = DOWNLOAD_CHAIN[
+                (attempt - 1) % len(DOWNLOAD_CHAIN)]
+            print(f"yt-dlp attempt {attempt}/{total} for {video_id} "
+                  f"clients={clients or 'default'} "
+                  f"cookies={'yes' if use_cookies and cookies_path else 'no'} "
                   f"({candidate.get('title', '')[:80]})")
             cmd = ["yt-dlp"]
-            if cookies_path is not None:
+            if use_cookies and cookies_path is not None:
                 cmd += ["--cookies", str(cookies_path)]
             cmd += ["--js-runtimes", "node",
-                    "--remote-components", "ejs:github",
-                    "--extractor-args",
-                    "youtube:player_client=mweb,tv,web",
-                    "-f", FORMAT, "-o", template, url]
+                    "--remote-components", "ejs:github"]
+            if clients:
+                cmd += ["--extractor-args",
+                        f"youtube:player_client={clients}"]
+            cmd += ["-f", FORMAT, "-o", template, url]
             try:
                 result = _run_yt_dlp(cmd)
             except subprocess.TimeoutExpired:
@@ -199,7 +230,7 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
                 height = _probe_height(downloaded)
                 if height is not None and height < 720:
                     print(f"Downloaded {video_id} is {height}p — below the "
-                          f"720p quality gate; trying the next candidate.")
+                          f"720p quality gate; trying the next combo.")
                     downloaded.unlink(missing_ok=True)
                     downloaded = None
                 else:
@@ -207,11 +238,13 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
                           f"({_human_size(downloaded.stat().st_size)}).")
                     return downloaded
             detail = ""
-            if result is not None and result.returncode != 0:
+            if result is not None and result.returncode == 0:
+                detail = ": downloaded below the 720p gate or no file"
+            elif result is not None and result.returncode != 0:
                 detail = (result.stderr or result.stdout or "").strip().splitlines()
                 detail = f": {detail[-1]}" if detail else ""
             print(f"yt-dlp failed for {video_id} (attempt {attempt}){detail}")
-            if attempt < max(1, int(attempts)):
+            if attempt < total:
                 time.sleep(backoff_seconds)
     finally:
         if cookies_path is not None:
