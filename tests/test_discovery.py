@@ -45,7 +45,7 @@ class CreatorDiscoveryTests(unittest.TestCase):
         ]
         plan = creator_search_plan(channels, max_results=100)
         self.assertEqual(len(plan), 10)
-        self.assertTrue(all(row["max_results"] == 10 for row in plan))
+        self.assertTrue(all(row["max_results"] == 25 for row in plan))
 
     def test_channel_handle_can_be_derived_from_channel_url(self):
         channel = {"channel_url": "https://www.youtube.com/@ExampleCreator/videos"}
