@@ -449,7 +449,7 @@ class FetchFormatTests(unittest.TestCase):
     def test_format_fallback_never_below_720p(self):
         # Run #44: best[height<=2160] fell back to a 360p combined format.
         self.assertEqual(
-            FORMAT, "bestvideo[height<=2160]+bestaudio/best[height>=720]")
+            FORMAT, "bestvideo[height<=2160][height>=720]+bestaudio/best[height>=720]")
 
 
 class SteadyScreenTests(unittest.TestCase):
