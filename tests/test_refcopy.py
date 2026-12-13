@@ -336,6 +336,14 @@ class FacecamTests(unittest.TestCase):
             1920, 1080, 1404, 1664, {"x": 1392, "y": 382, "w": 528, "h": 297})
         self.assertEqual(crop_x, 0)
 
+    def test_gameplay_crop_scaled_dims_cover_zone(self):
+        # 13 Dec 2026: 2560x1440 into 1404x1664 truncated to 1663px
+        # tall and ffmpeg rejected the crop. Scaled dims must cover.
+        _, _, scaled_w, scaled_h = gameplay_crop_for_facecam(
+            2560, 1440, 1404, 1664, {"x": 0, "y": 510, "w": 704, "h": 396})
+        self.assertGreaterEqual(scaled_w, 1404)
+        self.assertGreaterEqual(scaled_h, 1664)
+
     def test_facecam_zone_is_top_third(self):
         self.assertEqual(facecam_zone_height(1920), 640)
 

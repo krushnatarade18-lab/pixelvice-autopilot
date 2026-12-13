@@ -137,6 +137,15 @@ def _run(cmd, timeout=None, label=None):
     try:
         subprocess.run(cmd, check=True, stdout=subprocess.PIPE,
                        stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.CalledProcessError as exc:
+        # Never swallow ffmpeg's reason (13 Dec 2026: segment 1 failed
+        # with only the command line in the log). Print the tail.
+        tail = (exc.stderr or b"")
+        if isinstance(tail, bytes):
+            tail = tail.decode(errors="replace")
+        print(f"FAILED {name}: ffmpeg stderr tail:\n{tail[-2000:]}",
+              flush=True)
+        raise
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
             f"Timed out after {timeout}s: {name}") from exc

@@ -603,8 +603,12 @@ def gameplay_crop_for_facecam(src_w, src_h, zone_w, zone_h, facecam_rect):
     (crop_x, crop_y, scaled_w, scaled_h) in scaled pixels.
     """
     scale = max(zone_w / max(1, src_w), zone_h / max(1, src_h))
-    scaled_w = int(src_w * scale)
-    scaled_h = int(src_h * scale)
+    # Ceil, never truncate: 2560x1440 into a 1404x1664 zone scales to
+    # 1663.9px tall; int() gave 1663 and ffmpeg rejected the 1664px
+    # crop (13 Dec 2026 run, segment 1). Scaled dims must cover zone.
+    import math
+    scaled_w = max(zone_w, math.ceil(src_w * scale))
+    scaled_h = max(zone_h, math.ceil(src_h * scale))
     crop_x = max(0, (scaled_w - zone_w) // 2)
     crop_y = max(0, (scaled_h - zone_h) // 2)
     if facecam_rect:
