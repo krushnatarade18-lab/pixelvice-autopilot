@@ -1,0 +1,60 @@
+name: Pixelvice Download Diagnostic
+
+# Diagnostic only (13 Dec 2026): find which yt-dlp client/cookie/PO-token
+# combo yields >=720p formats on the runner after run #52 failed every
+# candidate with "Requested format is not available". Never uploads.
+
+on:
+  workflow_dispatch:
+    inputs:
+      videos:
+        description: "Comma-separated video IDs to probe"
+        required: false
+        default: "efmdUD_zk6k,AqOPfUGcfPc"
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg and yt-dlp
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install "yt-dlp==2026.12.6" "bgutil-ytdlp-pot-provider==2.0.2"
+      - name: Probe without PO token server
+        env:
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+        run: python -u tools/download_diag.py --phase nopot --videos "${{ inputs.videos }}"
+      - name: Start bgutil PO token server
+        run: |
+          git clone --single-branch --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /tmp/bgutil
+          cd /tmp/bgutil/server
+          npm ci
+          npx tsc
+          nohup node build/main.js > /tmp/bgutil-server.log 2>&1 &
+          echo $! > /tmp/bgutil-server.pid
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:4416/ > /dev/null 2>&1; then echo "bgutil server UP after ${i}x2s"; break; fi
+            sleep 2
+          done
+          tail -3 /tmp/bgutil-server.log
+      - name: Probe with PO token server and section-download winners
+        env:
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+        run: python -u tools/download_diag.py --phase pot --download-best --videos "${{ inputs.videos }}"
+      - name: Stop bgutil server
+        if: always()
+        run: |
+          kill $(cat /tmp/bgutil-server.pid) 2>/dev/null || true
+          tail -5 /tmp/bgutil-server.log || true
