@@ -149,7 +149,7 @@ def score_window(start, end, energy_dbfs, transcript_segments):
         if float(segment.get("end", 0)) >= start
         and float(segment.get("start", 0)) <= end
     ]
-    signals = _moment_signals(window_segments)
+    signals = _moment_signals(window_segments, window_start=start)
     return {
         "ai_highlight_score": score,
         "audio_energy_score": round(energy_score, 3),
@@ -166,6 +166,9 @@ def score_window(start, end, energy_dbfs, transcript_segments):
         "exchange": signals["exchange"],
         "escalation": signals["escalation"],
         "reaction_events": signals["reaction_events"],
+        "first_strong_offset_seconds": signals["first_strong_offset_seconds"],
+        "hook_late": signals["hook_late"],
+        "hook_penalty": signals["hook_penalty"],
     }
 
 
@@ -205,6 +208,9 @@ def viral_score(signals, window_seconds, source_score=None):
             heat = 0.0
     score = 100 * (0.40 * highlight + 0.25 * density
                    + 0.20 * reaction_density + 0.15 * heat)
+    # Hook-late gate (run #57): first strong word >10 s in penalises
+    # the ranking so an early-hook window wins.
+    score = max(0.0, score - float(signals.get("hook_penalty", 0) or 0))
     return {
         "viral_score": round(score, 2),
         "viral_speech_density": round(density, 3),

@@ -261,6 +261,24 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_scor
             seg for seg in transcript
             if float(seg.get("end", 0)) >= start and float(seg.get("start", 0)) <= end
         ]
+        # Hook-late gate (run #57): first strong word >10 s in -> trim
+        # the start to 2 s before it when enough clip remains; if it
+        # cannot be trimmed, moment_confirmation rejects the candidate.
+        try:
+            from src.refcopy import trim_clip_start_for_hook
+        except ImportError:
+            from refcopy import trim_clip_start_for_hook
+        trimmed_start, was_trimmed = trim_clip_start_for_hook(
+            start, end, window_segments)
+        if was_trimmed:
+            print(f"Hook late at {start:.0f}s: trimmed clip start to "
+                  f"{trimmed_start:.0f}s so the strong word lands early.")
+            start = trimmed_start
+            window_segments = [
+                seg for seg in transcript
+                if float(seg.get("end", 0)) >= start
+                and float(seg.get("start", 0)) <= end
+            ]
         usable, reason = transcript_is_usable(window_segments)
         if not usable:
             print(f"Moment at {start:.0f}s rejected: transcript {reason}; "
@@ -282,7 +300,8 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_scor
         ]
         heat_boost = most_replayed_boost(heatmap, start, end) if heatmap else 0.0
         confirmed, power, signals, reject_reasons = moment_confirmation(
-            top, window_segments, window_scores,
+            {**top, "clip_start_seconds": start}, window_segments,
+            window_scores,
             source_score=source_score, heatmap_boost=heat_boost)
         if not confirmed:
             print(f"Moment at {start:.0f}s rejected by the moment detector: "
@@ -336,6 +355,29 @@ def gemini_top_moment(video_id, video_path):
         print(f"Gemini moment rejected: transcript {reason}; "
               "using the local detector.")
         return None
+    # Hook-late gate (run #57): trim a >10 s-late first strong word to
+    # land early; if trimming would leave too little clip, reject and
+    # let the local detector (with its own gate) decide.
+    try:
+        from src.refcopy import (first_strong_word_offset,
+                                 trim_clip_start_for_hook, HOOK_LATE_SECONDS)
+    except ImportError:
+        from refcopy import (first_strong_word_offset,
+                             trim_clip_start_for_hook, HOOK_LATE_SECONDS)
+    hook_offset = first_strong_word_offset(segments, clip_start=start)
+    if hook_offset is not None and hook_offset > HOOK_LATE_SECONDS:
+        trimmed_start, was_trimmed = trim_clip_start_for_hook(
+            start, end, segments)
+        if not was_trimmed:
+            print(f"Gemini moment rejected: hook late (first strong word "
+                  f"{hook_offset:.1f}s in, cannot trim); "
+                  "using the local detector.")
+            return None
+        print(f"Hook late: trimmed Gemini clip start {start:.0f}s -> "
+              f"{trimmed_start:.0f}s.")
+        start = trimmed_start
+        segments = [seg for seg in segments
+                    if float(seg.get("end", 0)) >= start]
     return {
         "clip_start_seconds": start,
         "clip_end_seconds": end,
@@ -391,7 +433,11 @@ def extract_clip(source, start, end, dest):
 
 
 def game_for_creator(creator_name):
-    """Game for a creator from creators.json; GTA maps to Grand Theft Auto VI."""
+    """DEPRECATED for metadata: a creator's listed games are NOT the
+    clip's game (run #57: TheBurntPeanut lists ARC Raiders first, so a
+    GTA 6 clip was described as ARC Raiders). Kept only as a GTA check;
+    never returns a non-GTA listed game. Use detected_game_for_candidate.
+    """
     if CREATORS.is_file():
         try:
             config = json.loads(CREATORS.read_text(encoding="utf-8"))
@@ -399,13 +445,27 @@ def game_for_creator(creator_name):
             config = {}
         for channel in config.get("channels", []):
             if str(channel.get("name", "")).strip() == str(creator_name).strip():
-                games = [str(g).strip() for g in channel.get("games", []) if str(g).strip()]
-                for game in games:
-                    lowered = game.lower()
+                for game in channel.get("games", []):
+                    lowered = str(game).lower()
                     if "grand theft auto" in lowered or "gta" in lowered:
                         return "Grand Theft Auto VI"
-                return games[0] if games else "Gaming"
-    return "Gaming"
+                return "Grand Theft Auto VI"
+    return "Grand Theft Auto VI"
+
+
+def detected_game_for_candidate(candidate):
+    """Game from the candidate's own metadata (the main path is GTA 6
+    gated, so this is Grand Theft Auto VI; never a creator-list game)."""
+    try:
+        from src.refcopy import detected_game
+    except ImportError:
+        from refcopy import detected_game
+    return detected_game({
+        "source_title": candidate.get("title", ""),
+        "source_description": candidate.get("description", ""),
+        "tags": candidate.get("tags") or [],
+        "gta_relevant": True,
+    })
 
 
 def build_topic(candidate, moment, fingerprint, game):
@@ -434,10 +494,13 @@ def build_topic(candidate, moment, fingerprint, game):
         from src.groq_tools import groq_title
     except ImportError:
         from groq_tools import groq_title
+    # Detected game wins over whatever the caller passed (run #57).
+    game = detected_game_for_candidate(candidate)
     ai_title = groq_title(
         creator, game,
         signals.get("gemini_reason", "") or what_happened,
         signals.get("gemini_hook", ""), excerpt)
+    ai_title_source = "groq" if ai_title else ""
     if not ai_title:
         try:
             from src.gemini_moment import gemini_title
@@ -447,8 +510,16 @@ def build_topic(candidate, moment, fingerprint, game):
             creator, game,
             signals.get("gemini_reason", "") or what_happened,
             signals.get("gemini_hook", ""), excerpt)
+        ai_title_source = "gemini" if ai_title else ""
     return {
+        # Run #57: the AI title is the upload title (build_seo_metadata
+        # / build_reference_title read ai_title first); groq_title kept
+        # for older readers, gemini_title records the actual source.
+        "ai_title": ai_title or "",
+        "ai_title_source": ai_title_source,
+        "gemini_title": ai_title if ai_title_source == "gemini" else "",
         "groq_title": ai_title or "",
+        "source_description": candidate.get("description", ""),
         "title": f"A standout {game} moment from {creator}",
         "game": game,
         "category": "top_video_moment",
@@ -550,13 +621,14 @@ def run_main_path(audio_override=None):
         creator = (
             str(candidate.get("configured_creator") or candidate.get("channel_title") or "the creator").strip()
         )
-        topic_title = f"A standout {game_for_creator(creator)} moment from {creator}"
+        topic_title = f"A standout {detected_game_for_candidate(candidate)} moment from {creator}"
         fingerprint = daily_history.make_fingerprint(
             video_id, moment["clip_start_seconds"], moment["clip_end_seconds"], topic_title)
         if daily_history.already_done(fingerprint):
             print(f"Skipping {video_id}: this moment was already handled; trying the next candidate.")
             continue
-        topic = build_topic(candidate, moment, fingerprint, game_for_creator(creator))
+        topic = build_topic(candidate, moment, fingerprint,
+                            detected_game_for_candidate(candidate))
         # Reference copy (11 Dec 2026 FINAL): ZERO AI narration. The
         # video's words are the creator's own — the transcript of the
         # clip itself — not a generated script. Any --audio override is

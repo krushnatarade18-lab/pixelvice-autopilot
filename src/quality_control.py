@@ -282,12 +282,10 @@ def _measure_band_volume(path, band_filter):
         return None
 
 
-def measure_loudness_lufs(path):
-    """Integrated loudness (LUFS) of a finished MP4 via loudnorm analysis.
+def measure_loudness(path):
+    """(integrated LUFS, true peak dBTP) via loudnorm analysis.
 
-    Returns the float, or None when it cannot be measured. Used by the
-    render gate: the 11 Dec video was -25 LUFS (way too quiet) and the
-    reference copy targets ~-14 LUFS.
+    Either value is None when it cannot be measured.
     """
     cmd = ["ffmpeg", "-y", "-i", str(path), "-af",
            "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
@@ -295,28 +293,51 @@ def measure_loudness_lufs(path):
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     except (FileNotFoundError, subprocess.TimeoutExpired):
-        return None
+        return None, None
     if result.returncode != 0:
-        return None
+        return None, None
     match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", result.stderr or "")
     if not match:
-        return None
+        return None, None
     try:
-        return float(json.loads(match.group(0))["input_i"])
+        data = json.loads(match.group(0))
+        return float(data["input_i"]), float(data["input_tp"])
     except (ValueError, KeyError, json.JSONDecodeError):
-        return None
+        return None, None
 
 
-def check_loudness(path, target=-14.0, low=-18.0, high=-10.0):
-    """Loudness gate for a finished MP4. Returns (ok, lufs, reason)."""
-    lufs = measure_loudness_lufs(path)
+def measure_loudness_lufs(path):
+    """Integrated loudness (LUFS) of a finished MP4 via loudnorm analysis.
+
+    Returns the float, or None when it cannot be measured. Used by the
+    render gate: the 11 Dec video was -25 LUFS (way too quiet) and the
+    reference copy targets ~-14 LUFS.
+    """
+    return measure_loudness(path)[0]
+
+
+def check_loudness(path, target=-14.0, low=-18.0, high=-10.0,
+                   true_peak_max=-1.0):
+    """Loudness gate: ~-14 LUFS integrated AND true peak <= -1 dBTP.
+
+    Returns (ok, lufs, reason). The TP leg (GTA6 Shorts QC adoption,
+    14 Dec 2026) stops a hot render clipping on YouTube even when its
+    integrated loudness looks right.
+    """
+    lufs, true_peak = measure_loudness(path)
     if lufs is None:
         return False, None, "loudness could not be measured"
     if not low <= lufs <= high:
         return False, lufs, (
             f"loudness {lufs:.2f} LUFS is outside {low:.0f}..{high:.0f} "
             f"(target {target:.0f} LUFS)")
-    return True, lufs, f"loudness {lufs:.2f} LUFS"
+    if true_peak is None:
+        return False, lufs, "true peak could not be measured"
+    if true_peak > true_peak_max:
+        return False, lufs, (
+            f"true peak {true_peak:.2f} dBTP is above "
+            f"{true_peak_max:.1f} dBTP (loudness {lufs:.2f} LUFS)")
+    return True, lufs, f"loudness {lufs:.2f} LUFS, true peak {true_peak:.2f} dBTP"
 
 
 def voice_clarity_db(path):

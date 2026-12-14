@@ -198,7 +198,8 @@ class MrBeastEditTests(unittest.TestCase):
         filters = final_audio_mix_filters(25.0)
         self.assertNotIn("loudnorm", filters)
         self.assertIn("acompressor=threshold=-19dB", filters)
-        self.assertIn("alimiter=limit=0.94", filters)
+        # 0.84 (~-1.5 dB): true peak stays under the -1 dBTP QC gate.
+        self.assertIn("alimiter=limit=0.84", filters)
         self.assertIn("amix=inputs=3:duration=first", filters)
 
     def test_measure_loudnorm_parses_json(self):

@@ -637,7 +637,8 @@ def final_audio_mix_filters(duration, peak_start=None, peak_end=None,
     was almost all our narration). The game audio now runs at 0.55 with
     gentle ducking (threshold 0.06, ratio 3.5), and during the moment-peak
     window the narration dips to 0.45 so the creator's reaction comes
-    through clean. The limiter still caps the output at 0.94.
+    through clean. The limiter caps the output at 0.84 (~-1.5 dB) so true peak stays
+    under the -1 dBTP QC gate after the AAC encode (14 Dec 2026).
 
     Loudnorm (runs #42/#43, 11 Dec 2026): NEVER a single-pass loudnorm
     in this live graph. Single-pass loudnorm does its loudness analysis
@@ -680,7 +681,7 @@ def final_audio_mix_filters(duration, peak_start=None, peak_end=None,
         # the number of inputs (3) — a -9.5 dB cut that made run #44
         # measure -25 LUFS. The voice is already loudnormed to -16; the
         # mix must not re-attenuate it.
-        f"{voice_chain}[{voice_label}][duckedgame][duckedfx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.94:level=false[a]"
+        f"{voice_chain}[{voice_label}][duckedgame][duckedfx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.84:level=false[a]"
     )
 
 
@@ -774,7 +775,15 @@ def apply_loudness_target(path, target_i=-14.0, timeout=FFMPEG_MEASURE_TIMEOUT):
         print("Final loudness unreadable; leaving the mix as-is.", flush=True)
         return None
     gain = float(target_i) - input_i
-    if abs(gain) < 0.5:
+    # True-peak leg (14 Dec 2026): even at target loudness, pull the
+    # gain down when TP would fail the -1 dBTP QC gate after AAC.
+    try:
+        input_tp = float(measured["input_tp"])
+    except (KeyError, TypeError, ValueError):
+        input_tp = None
+    if input_tp is not None and input_tp + gain > -1.5:
+        gain = -1.5 - input_tp
+    if abs(gain) < 0.5 and (input_tp is None or input_tp <= -1.0):
         return round(input_i, 2)
     gain = max(-12.0, min(12.0, gain))
     print(f"Final loudness {input_i:.2f} LUFS; applying {gain:+.2f} dB to reach "

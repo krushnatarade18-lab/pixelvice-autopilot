@@ -91,6 +91,71 @@ STRONG_REACTION_TERMS = (
     "so sad", "aww", "glitch", "impossible",
 )
 
+# Hook-late gate (run #57, 14 Dec 2026): the first strong/emphasis word
+# must land within 10 s of the clip start or viewers scroll away before
+# the payoff. A later hook is trimmed to (strong word - 2 s) when enough
+# clip remains; otherwise the candidate is penalised in scoring and
+# rejected by moment_confirmation.
+HOOK_LATE_SECONDS = 10.0
+HOOK_LEAD_SECONDS = 2.0
+HOOK_MIN_REMAINING_SECONDS = 15.0
+_HOOK_TERMS = STRONG_REACTION_TERMS + SURPRISE_TERMS + (
+    "oh", "what", "wait", "look", "watch", "yes", "no", "stop", "hey",
+    "bro", "haha", "hahaha",
+)
+
+
+def first_strong_word_offset(transcript_segments, clip_start=None):
+    """Seconds from clip start to the first strong/emphasis word.
+
+    Accepts Whisper segments ({start, text}) or word timings
+    ({start, word}). Returns None when no strong word is present.
+    ``clip_start`` defaults to the earliest segment start.
+    """
+    rows = []
+    for seg in transcript_segments or []:
+        if not isinstance(seg, dict):
+            continue
+        text = str(seg.get("text") or seg.get("word") or "").strip()
+        if not text:
+            continue
+        try:
+            rows.append((float(seg.get("start", 0)), text))
+        except (TypeError, ValueError):
+            continue
+    if not rows:
+        return None
+    rows.sort()
+    origin = float(clip_start) if clip_start is not None else rows[0][0]
+    for start, text in rows:
+        if LAUGHTER_RE.search(text) or _term_hits(text, _HOOK_TERMS):
+            return round(max(0.0, start - origin), 3)
+    return None
+
+
+def hook_late_penalty(offset_seconds):
+    """Power-score points deducted for a late hook (0 when on time)."""
+    if offset_seconds is None or offset_seconds <= HOOK_LATE_SECONDS:
+        return 0.0
+    return round(min(30.0, 10.0 + 2.0 * (offset_seconds - HOOK_LATE_SECONDS)), 2)
+
+
+def trim_clip_start_for_hook(start, end, transcript_segments):
+    """Trim a late hook: move start to 2 s before the first strong word.
+
+    Returns (new_start, trimmed). Only trims when the hook is >10 s in
+    and at least HOOK_MIN_REMAINING_SECONDS of clip would remain;
+    otherwise returns the original start (the gate then rejects).
+    """
+    start, end = float(start), float(end)
+    offset = first_strong_word_offset(transcript_segments, clip_start=start)
+    if offset is None or offset <= HOOK_LATE_SECONDS:
+        return start, False
+    new_start = start + offset - HOOK_LEAD_SECONDS
+    if end - new_start < HOOK_MIN_REMAINING_SECONDS:
+        return start, False
+    return round(new_start, 2), True
+
 
 def _term_hits(text, terms):
     """Count (case-insensitive, word-boundary) hits of each term in text."""
@@ -110,7 +175,7 @@ def _count_hits(text, terms):
     return total
 
 
-def moment_signals(transcript_segments, window_scores=None):
+def moment_signals(transcript_segments, window_scores=None, window_start=None):
     """Multi-signal read of one moment window.
 
     ``transcript_segments``: Whisper segments [{start, end, text}] inside
@@ -183,7 +248,13 @@ def moment_signals(transcript_segments, window_scores=None):
          + 0.3 * min(1.0, escalation_hits / 3.0)
          + 0.2 * rising)))
 
+    hook_offset = first_strong_word_offset(
+        transcript_segments, clip_start=window_start)
     return {
+        "first_strong_offset_seconds": hook_offset,
+        "hook_late": bool(hook_offset is not None
+                          and hook_offset > HOOK_LATE_SECONDS),
+        "hook_penalty": hook_late_penalty(hook_offset),
         "laughter": laughter,
         "surprise_hits": surprise_hits,
         "sad_hits": sad_hits,
@@ -231,8 +302,13 @@ def moment_power_score(signals, ai_highlight_score=0.0, source_score=None,
     # The old highlight score still matters: a moment with no audio
     # energy and no reaction language cannot be powerful.
     score = 100 * (0.85 * score / 100.0 + 0.15 * highlight)
+    # Hook-late penalty (run #57): a strong word >10 s in costs points
+    # even when the rest of the moment is powerful.
+    penalty = float(signals.get("hook_penalty", 0) or 0)
+    score = max(0.0, score - penalty)
     return {
         "power_score": round(score, 2),
+        "power_hook_penalty": penalty,
         "power_laughter_excitement": round(laugh_excite, 3),
         "power_energy_spike": round(spike, 3),
         "power_escalation": round(escalation, 3),
@@ -253,7 +329,10 @@ def moment_confirmation(moment, transcript_segments, window_scores=None,
     beat) AND the escalation signal is real. A boring moment — the 11 Dec
     gun-store scene, one weak "let's go", flat energy — fails every leg.
     """
-    signals = moment_signals(transcript_segments, window_scores)
+    window_start = moment.get("clip_start_seconds",
+                              moment.get("start_seconds"))
+    signals = moment_signals(transcript_segments, window_scores,
+                             window_start=window_start)
     power = moment_power_score(
         signals,
         ai_highlight_score=float(moment.get("ai_highlight_score", 0) or 0),
@@ -273,6 +352,11 @@ def moment_confirmation(moment, transcript_segments, window_scores=None,
         reasons.append(
             f"highlight score {float(moment.get('ai_highlight_score', 0) or 0):.1f} "
             f"is below {HIGHLIGHT_SCORE_MIN:.0f}")
+    if signals.get("hook_late"):
+        reasons.append(
+            f"hook late: first strong word at "
+            f"{signals['first_strong_offset_seconds']:.1f}s into the clip "
+            f"(> {HOOK_LATE_SECONDS:.0f}s) and start could not be trimmed")
     confirmed = not reasons
     return confirmed, power, signals, reasons
 
@@ -674,6 +758,44 @@ def extract_claim_number(transcript_text, source_title=""):
     return None
 
 
+_GTA_RE = re.compile(
+    r"\bgta\s*6\b|\bgta\s*vi\b|\bgta6\b"
+    r"|\bgrand\s+theft\s+auto\s*(6|vi)?\b", re.IGNORECASE)
+
+
+def detected_game(topic):
+    """Game name from the actual detected topic, never the creator list.
+
+    Run #57: a GTA 6 clip from TheBurntPeanut was described as
+    "ARC Raiders" because that is the first game in his creators.json
+    entry. When the candidate passed the GTA 6 gate (gta_relevant) or
+    its own source title/description/tags say GTA 6, the game IS
+    Grand Theft Auto VI whatever topic["game"] claims. Otherwise the
+    topic's own game stands; with none, a generic label — never an
+    invented other game.
+    """
+    topic = topic or {}
+    text = " ".join(str(topic.get(k, "") or "") for k in
+                    ("source_title", "source_description", "description",
+                     "title"))
+    tags = topic.get("tags") or []
+    text += " " + " ".join(str(t) for t in tags)
+    if topic.get("gta_relevant") is True or _GTA_RE.search(text):
+        return "Grand Theft Auto VI"
+    game = str(topic.get("game", "") or "").strip()
+    return game or "Gaming"
+
+
+def ai_title(topic):
+    """AI-written title (Gemini/Groq) under any of its historical keys."""
+    topic = topic or {}
+    for key in ("ai_title", "gemini_title", "groq_title"):
+        title = str(topic.get(key, "") or "").strip()
+        if title:
+            return title
+    return ""
+
+
 def build_reference_title(topic, moment=None):
     """Bold claim + specific surprising number, like the reference.
 
@@ -683,12 +805,13 @@ def build_reference_title(topic, moment=None):
     Capped at YouTube's 100-character title limit.
     """
     creator = str(topic.get("creator_name", "") or "").strip()
-    game = str(topic.get("game", "Gaming") or "Gaming").strip()
-    # Groq-written title (Krishna, 12 Dec 2026) wins when present —
-    # it is built from what Gemini actually saw in the moment.
-    groq = str(topic.get("groq_title", "") or "").strip()
-    if groq:
-        title = f"{groq} | {creator}" if creator and creator.lower() not in groq.lower() else groq
+    game = detected_game(topic)
+    # AI-written title (Gemini/Groq, Krishna 12 Dec 2026) wins when
+    # present — it is built from what the AI actually saw in the moment.
+    # Run #57: it must be the UPLOAD title, not only the thumbnail text.
+    ai = ai_title(topic)
+    if ai:
+        title = f"{ai} | {creator}" if creator and creator.lower() not in ai.lower() else ai
         return title[:100].rsplit(" ", 1)[0] if len(title) > 100 else title
     transcript = ""
     source_title = str(topic.get("source_title", "") or "").strip()
@@ -721,7 +844,8 @@ def build_reference_description(topic):
     no 15-tag list. Creator attribution stays (one short line).
     """
     creator = str(topic.get("creator_name", "") or "").strip()
-    game = str(topic.get("game", "Gaming") or "Gaming").strip()
+    # Detected game only (run #57): never the creator's listed game.
+    game = detected_game(topic)
     tag_game = re.sub(r"[^A-Za-z0-9]", "", game)
     tag_creator = re.sub(r"[^A-Za-z0-9]", "", creator)
     line = f"{game} gameplay with {creator}! " if creator else f"{game} gameplay! "

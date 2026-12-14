@@ -489,10 +489,15 @@ def build_seo_metadata(topic, footage_sentence=""):
                              build_reference_description,
                              title_has_number_or_claim)
     creator = str(topic.get("creator_name", "") or "").strip()
-    game = str(topic.get("game", "Gaming") or "Gaming").strip()
     source_title = str(topic.get("source_title", "") or "").strip()
     title = build_reference_title(topic, moment=topic)
-    if not title_has_number_or_claim(title):
+    # Run #57: an AI (Gemini/Groq) title is the upload title even when
+    # it carries no number/claim word — previously it was discarded
+    # here and the source title reused, while the thumbnail showed the
+    # AI title. Source-title fallback only when there is no AI title.
+    has_ai_title = any(str(topic.get(k, "") or "").strip()
+                       for k in ("ai_title", "gemini_title", "groq_title"))
+    if not has_ai_title and not title_has_number_or_claim(title):
         base = source_title or str(topic.get("title", "") or "Gaming moment")
         title = f"{base} | {creator} #Shorts" if creator else f"{base} #Shorts"
         if len(title) > 100:
@@ -526,7 +531,8 @@ def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
         duration = 30.0
     # Hook = the AI title (short, bold claim), never the long source
     # title (Krishna, 12 Dec 2026 — professional thumbnail).
-    hook = str(topic.get("groq_title") or topic.get("title")
+    hook = str(topic.get("ai_title") or topic.get("gemini_title")
+               or topic.get("groq_title") or topic.get("title")
                or topic.get("source_title") or "GTA 6").strip()
     hook = hook.split("|")[0].strip()
     creator = str(topic.get("creator_name", "") or "").strip().upper()
