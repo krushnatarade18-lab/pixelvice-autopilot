@@ -34,6 +34,14 @@ def _scaled(values):
     return [(v - low) / (high - low) for v in logs]
 
 
+# Proven on OUR channel (15 Dec 2026 analysis): TheBurntPeanut Short
+# 3lNQawBStaY hit 1,374 views/15 likes in ~11h, channel No.1, ahead of
+# the previous best 1,209. Small ranking bonus only -- GTA relevance
+# gate and moment quality still decide; never enough to push a weak
+# clip past a strong one.
+CREATOR_PERFORMANCE_BONUS = {"TheBurntPeanut": 8.0}
+
+
 def rank_candidates(candidates, now=None):
     now = now or datetime.now(timezone.utc)
     rows = []
@@ -70,7 +78,11 @@ def rank_candidates(candidates, now=None):
             + 0.20 * comment_scores[i]
             + 0.10 * freshness_scores[i]
         )
-        row["audience_response_score"] = round(score * 100, 2)
+        creator = str(row.get("configured_creator")
+                      or row.get("channel_title") or "").strip()
+        bonus = CREATOR_PERFORMANCE_BONUS.get(creator, 0.0)
+        row["creator_performance_bonus"] = bonus
+        row["audience_response_score"] = round(score * 100 + bonus, 2)
         row["ranking_method"] = "40% view velocity, 30% engagement rate, 20% comments per 1k views, 10% freshness"
         row["review_status"] = (
             "CREATOR_PERMISSION_REPORTED_SCOPE_REVIEW_REQUIRED"

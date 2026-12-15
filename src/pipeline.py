@@ -65,12 +65,18 @@ def upload_status():
         publish_at = scheduled_publish_at()
         return (
             {"privacyStatus": "private", "publishAt": publish_at,
-             "selfDeclaredMadeForKids": False},
+             "selfDeclaredMadeForKids": False,
+             # Standing channel defaults (15 Dec drift fix): AI
+             # disclosure Yes, like count hidden.
+             "containsSyntheticMedia": True,
+             "publicStatsViewable": False},
             publish_at,
         )
     return (
         {"privacyStatus": "public" if PUBLISH_MODE == "public" else "private",
-         "selfDeclaredMadeForKids": False},
+         "selfDeclaredMadeForKids": False,
+         "containsSyntheticMedia": True,
+         "publicStatsViewable": False},
         None,
     )
 
@@ -1071,7 +1077,9 @@ def upload_video():
     body = {
         "snippet": {"title": meta["title"][:100],
                     "description": meta["description"] + "\n\n" + marker,
-                    "tags": meta["tags"], "categoryId": "20"},
+                    "tags": meta["tags"], "categoryId": "20",
+                    "defaultLanguage": "en",
+                    "defaultAudioLanguage": "en"},
         "status": status
     }
     video_path = OUT / "pixelvice_short.mp4"

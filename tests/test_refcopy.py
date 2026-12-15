@@ -272,7 +272,9 @@ class SeoTests(unittest.TestCase):
         self.assertIn("Fortnite gameplay with Typical Gamer!", desc)
         self.assertIn("#Shorts", desc)
         self.assertNotIn("What happens", desc)
-        self.assertNotIn("?", desc)
+        # 15 Dec analysis: one comment-inviting question is intentional
+        # (1,374 views, 0 comments on the Peanut Short).
+        self.assertIn("What would YOU do here?", desc)
 
     def test_plain_title_has_no_number_or_claim(self):
         self.assertFalse(title_has_number_or_claim("A nice gaming moment"))

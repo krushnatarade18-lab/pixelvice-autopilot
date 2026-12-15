@@ -855,6 +855,9 @@ def build_reference_description(topic):
     else:
         tags += " #clips"
     description = line + tags
+    # 15 Dec analysis: 1,374 views but 0 comments. One short question
+    # invites a reply without breaking the reference one-line style.
+    description += "\nWhat would YOU do here? 👇"
     if creator:
         description += f"\nGameplay: {creator}"
     return description
