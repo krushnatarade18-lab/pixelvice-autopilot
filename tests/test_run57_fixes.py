@@ -39,7 +39,7 @@ class WrongGameDescriptionTests(unittest.TestCase):
                  "gta_relevant": True,
                  "source_title": "GTA 6 funny moments gameplay"}
         desc = build_reference_description(topic)
-        self.assertIn("Grand Theft Auto VI gameplay with TheBurntPeanut!", desc)
+        self.assertIn("Grand Theft Auto VI moment with TheBurntPeanut", desc)
         self.assertNotIn("ARC Raiders", desc)
         self.assertNotIn("#ARCRaiders", desc)
 
@@ -52,7 +52,7 @@ class WrongGameDescriptionTests(unittest.TestCase):
         topic = {"creator_name": "Typical Gamer", "game": "Fortnite",
                  "source_title": "Ranked up in Fortnite"}
         self.assertEqual(detected_game(topic), "Fortnite")
-        self.assertIn("Fortnite gameplay",
+        self.assertIn("Fortnite moment",
                       build_reference_description(topic))
 
     def test_no_game_anywhere_is_generic_not_invented(self):
@@ -85,7 +85,7 @@ class GeminiTitleTests(unittest.TestCase):
                  "ai_title": "The car landed on his head",
                  "source_title": "GTA 6 funny moments"}
         self.assertEqual(build_reference_title(topic),
-                         "The car landed on his head | CaseOh")
+                         "The car landed on his head in Grand Theft Auto VI | CaseOh")  # 15 Dec title hook
 
     def test_source_title_fallback_when_no_ai_title(self):
         topic = {"creator_name": "CaseOh", "game": "Grand Theft Auto VI",
@@ -103,7 +103,7 @@ class HookLateGateTests(unittest.TestCase):
         self.assertEqual(
             first_strong_word_offset(segments, clip_start=100.0), 14.0)
         self.assertGreater(hook_late_penalty(14.0), 0.0)
-        self.assertEqual(hook_late_penalty(10.0), 0.0)
+        self.assertGreater(hook_late_penalty(10.0), 0.0)  # 15 Dec: late = >5s
         self.assertEqual(hook_late_penalty(3.0), 0.0)
         self.assertEqual(hook_late_penalty(None), 0.0)
 
@@ -112,10 +112,10 @@ class HookLateGateTests(unittest.TestCase):
                     _seg(114.0, 116.0, "wow look at that")]
         new_start, trimmed = trim_clip_start_for_hook(100.0, 160.0, segments)
         self.assertTrue(trimmed)
-        self.assertEqual(new_start, 112.0)
+        self.assertEqual(new_start, 112.8)
         # After the trim the hook lands 2 s in.
         self.assertEqual(
-            first_strong_word_offset(segments, clip_start=new_start), 2.0)
+            first_strong_word_offset(segments, clip_start=new_start), 1.2)
 
     def test_trim_refused_when_too_little_clip_remains(self):
         segments = [_seg(0.0, 2.0, "calm talk"),

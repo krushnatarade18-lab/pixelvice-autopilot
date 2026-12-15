@@ -11,14 +11,14 @@ class MetadataDefaultsTests(unittest.TestCase):
     def test_scheduled_status_has_ai_disclosure_and_hidden_likes(self):
         with patch.object(pipeline, "PUBLISH_MODE", "scheduled"):
             status, _ = pipeline.upload_status()
-        self.assertIs(status["containsSyntheticMedia"], True)
+        self.assertIs(status["containsSyntheticMedia"], False)  # Krishna 15 Dec 22:23: AI tag OFF
         self.assertIs(status["publicStatsViewable"], False)
         self.assertIs(status["selfDeclaredMadeForKids"], False)
 
     def test_public_status_has_same_defaults(self):
         with patch.object(pipeline, "PUBLISH_MODE", "public"):
             status, _ = pipeline.upload_status()
-        self.assertIs(status["containsSyntheticMedia"], True)
+        self.assertIs(status["containsSyntheticMedia"], False)  # Krishna 15 Dec 22:23: AI tag OFF
         self.assertIs(status["publicStatsViewable"], False)
 
 

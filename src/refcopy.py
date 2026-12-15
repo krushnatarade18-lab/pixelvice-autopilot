@@ -96,8 +96,8 @@ STRONG_REACTION_TERMS = (
 # the payoff. A later hook is trimmed to (strong word - 2 s) when enough
 # clip remains; otherwise the candidate is penalised in scoring and
 # rejected by moment_confirmation.
-HOOK_LATE_SECONDS = 10.0
-HOOK_LEAD_SECONDS = 2.0
+HOOK_LATE_SECONDS = 5.0
+HOOK_LEAD_SECONDS = 1.2
 HOOK_MIN_REMAINING_SECONDS = 15.0
 _HOOK_TERMS = STRONG_REACTION_TERMS + SURPRISE_TERMS + (
     "oh", "what", "wait", "look", "watch", "yes", "no", "stop", "hey",
@@ -250,7 +250,15 @@ def moment_signals(transcript_segments, window_scores=None, window_start=None):
 
     hook_offset = first_strong_word_offset(
         transcript_segments, clip_start=window_start)
+    # Stayed-to-watch predictor (15 Dec 2026: 50% stayed on a slow,
+    # dark start vs 70% on a loud instant hook). Early energy = mean
+    # of the first two 2 s windows relative to the window peak.
+    early_energy = 0.0
+    if energies:
+        early = sum(energies[:2]) / min(2, len(energies))
+        early_energy = max(0.0, min(1.0, 1.0 - (max(energies) - early) / 14.0))
     return {
+        "early_energy": round(early_energy, 3),
         "first_strong_offset_seconds": hook_offset,
         "hook_late": bool(hook_offset is not None
                           and hook_offset > HOOK_LATE_SECONDS),
@@ -352,6 +360,8 @@ def moment_confirmation(moment, transcript_segments, window_scores=None,
         reasons.append(
             f"highlight score {float(moment.get('ai_highlight_score', 0) or 0):.1f} "
             f"is below {HIGHLIGHT_SCORE_MIN:.0f}")
+    if signals.get("first_strong_offset_seconds") is None:
+        reasons.append("no strong word in clip: nothing hooks the first seconds")
     if signals.get("hook_late"):
         reasons.append(
             f"hook late: first strong word at "
@@ -809,7 +819,7 @@ def build_reference_title(topic, moment=None):
     # AI-written title (Gemini/Groq, Krishna 12 Dec 2026) wins when
     # present — it is built from what the AI actually saw in the moment.
     # Run #57: it must be the UPLOAD title, not only the thumbnail text.
-    ai = ai_title(topic)
+    ai = strengthen_title(ai_title(topic), detected_game(topic))
     if ai:
         title = f"{ai} | {creator}" if creator and creator.lower() not in ai.lower() else ai
         return title[:100].rsplit(" ", 1)[0] if len(title) > 100 else title
@@ -837,30 +847,59 @@ def build_reference_title(topic, moment=None):
 
 
 def build_reference_description(topic):
-    """ONE short line + hashtags only, like the reference.
-
-    Reference: "Fortnite Chapter 7 gameplay with Typical Gamer! #Shorts
-    #Fortnite #TypicalGamer #clips ..." — no long SEO text, no questions,
-    no 15-tag list. Creator attribution stays (one short line).
-    """
+    """Ultra SEO description (Krishna 15 Dec 22:23): hook + keywords
+    (game + creator + moment) + question + hashtags + credit.
+    Nothing invented: game/creator/moment come from the topic."""
     creator = str(topic.get("creator_name", "") or "").strip()
-    # Detected game only (run #57): never the creator's listed game.
     game = detected_game(topic)
+    hook = strengthen_title(ai_title(topic), game)
     tag_game = re.sub(r"[^A-Za-z0-9]", "", game)
     tag_creator = re.sub(r"[^A-Za-z0-9]", "", creator)
-    line = f"{game} gameplay with {creator}! " if creator else f"{game} gameplay! "
-    tags = "#Shorts #" + tag_game
+    lines = []
+    if hook:
+        lines.append(hook)
+    lines.append(
+        f"The funniest {game} moment with {creator} — watch till the end!"
+        if creator else f"The funniest {game} moment — watch till the end!")
+    lines.append("What would YOU do here? 👇")
+    tags = ["#Shorts", f"#{tag_game}", "#gaming", "#funny", "#viral"]
+    if tag_game.lower() in ("gta6", "grandtheftautovi"):
+        tags += ["#GTAVI", "#GTA"]
     if tag_creator:
-        tags += f" #{tag_creator} #clips"
-    else:
-        tags += " #clips"
-    description = line + tags
-    # 15 Dec analysis: 1,374 views but 0 comments. One short question
-    # invites a reply without breaking the reference one-line style.
-    description += "\nWhat would YOU do here? 👇"
+        tags.append(f"#{tag_creator}")
+    tags.append("#clips")
+    lines.append(" ".join(tags))
     if creator:
-        description += f"\nGameplay: {creator}"
-    return description
+        lines.append(f"Gameplay: {creator}")
+    return "\n".join(lines)
+
+
+def build_seo_tags(topic):
+    """Upload tags: game + creator + moment keywords (max 15)."""
+    creator = str(topic.get("creator_name", "") or "").strip()
+    game = detected_game(topic)
+    tags = [game, f"{game} gameplay", f"{game} funny moments",
+            "gaming shorts", "funny gaming", "viral shorts"]
+    if game.lower().replace(" ", "") in ("gta6", "grandtheftautovi"):
+        tags += ["GTA 6", "GTA VI", "Grand Theft Auto 6", "GTA 6 clips"]
+    if creator:
+        tags += [creator, f"{creator} funny", f"{creator} clips"]
+    seen, out = set(), []
+    for tag in tags:
+        key = tag.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(tag)
+    return out[:15]
+
+
+def build_pinned_comment(topic):
+    """Pinned-comment text prepared at upload time."""
+    creator = str(topic.get("creator_name", "") or "").strip()
+    game = detected_game(topic)
+    who = f"{creator} in {game}" if creator else game
+    return (f"What would YOU do here? 😂 Best comment gets pinned! "
+            f"More {who} moments every day — subscribe for daily Shorts! 🔔")
 
 
 def title_has_number_or_claim(title):
@@ -922,3 +961,33 @@ def emphasis_words(word_timings, title="", transcript_text=""):
         # Loopable ending: the last big word echoes the first.
         picked[-1] = {**picked[-1], "word": picked[0]["word"]}
     return picked
+
+
+_HOOK_WORDS = ("gta", "impossible", "insane", "crazy", "screamed", "broke",
+               "never", "first", "worst", "best", "fastest", "secret",
+               "gone", "over", "died", "killed", "ran", "caught", "lost",
+               "won", "why", "how", "what", "wait", "nobody", "everyone")
+
+
+def title_hook_ok(title):
+    """Bold claim / curiosity / number / GTA present in the title?"""
+    text = str(title or "").lower()
+    return bool(any(ch.isdigit() for ch in text)
+                or any(w in text for w in _HOOK_WORDS)
+                or "!" in text or "?" in text)
+
+
+def strengthen_title(title, game=""):
+    """Append the game hook when an AI title has no claim/curiosity.
+
+    15 Dec 2026: 'He screamed for his dog then mag-dumped him' had no
+    GTA/number hook and started at 3 views. Never invents a claim —
+    only names the actual game.
+    """
+    title = str(title or "").strip()
+    if not title or title_hook_ok(title):
+        return title
+    game = str(game or "").strip()
+    if game and game.lower() not in title.lower() and len(title) + len(game) + 4 <= 90:
+        return f"{title} in {game}"
+    return title

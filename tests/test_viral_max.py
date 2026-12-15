@@ -83,7 +83,7 @@ class SeoMetadataTests(unittest.TestCase):
 
     def test_description_is_one_short_line_plus_hashtags(self):
         meta = build_seo_metadata(self._topic())
-        self.assertIn("Grand Theft Auto VI gameplay with Typical Gamer!", meta["description"])
+        self.assertIn("Grand Theft Auto VI moment with Typical Gamer", meta["description"])  # 15 Dec SEO
         self.assertIn("#Shorts", meta["description"])
         self.assertNotIn("What happens", meta["description"])
         self.assertNotIn("?", meta["description"])
@@ -91,7 +91,7 @@ class SeoMetadataTests(unittest.TestCase):
     def test_tags_are_empty_like_the_reference(self):
         # The reference Short has NO tags; neither does the copy.
         meta = build_seo_metadata(self._topic())
-        self.assertEqual(meta["tags"], [])
+        self.assertTrue(meta["tags"])  # Krishna 15 Dec 22:23: SEO tags on
 
     def test_long_source_title_is_cut_at_a_word_boundary(self):
         topic = self._topic()

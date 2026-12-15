@@ -66,16 +66,16 @@ def upload_status():
         return (
             {"privacyStatus": "private", "publishAt": publish_at,
              "selfDeclaredMadeForKids": False,
-             # Standing channel defaults (15 Dec drift fix): AI
-             # disclosure Yes, like count hidden.
-             "containsSyntheticMedia": True,
+             # Krishna 15 Dec 22:23: AI disclosure OFF (real creator
+             # footage, only captions/editing); like count hidden.
+             "containsSyntheticMedia": False,
              "publicStatsViewable": False},
             publish_at,
         )
     return (
         {"privacyStatus": "public" if PUBLISH_MODE == "public" else "private",
          "selfDeclaredMadeForKids": False,
-         "containsSyntheticMedia": True,
+         "containsSyntheticMedia": False,
          "publicStatsViewable": False},
         None,
     )
@@ -510,7 +510,13 @@ def build_seo_metadata(topic, footage_sentence=""):
             cut = title[:100]
             title = cut.rsplit(" ", 1)[0] if " " in cut else cut
     description = build_reference_description(topic)
-    return {"title": title, "description": description, "tags": []}
+    try:
+        from .refcopy import build_pinned_comment, build_seo_tags
+    except ImportError:
+        from refcopy import build_pinned_comment, build_seo_tags
+    return {"title": title, "description": description,
+            "tags": build_seo_tags(topic),
+            "pinned_comment": build_pinned_comment(topic)}
 
 
 def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
@@ -543,12 +549,31 @@ def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
     hook = hook.split("|")[0].strip()
     creator = str(topic.get("creator_name", "") or "").strip().upper()
     with tempfile.TemporaryDirectory() as td:
-        frame = Path(td) / "frame.jpg"
-        grab = subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-ss", f"{duration * peak_fraction:.2f}",
-             "-i", str(clip_path), "-frames:v", "1", str(frame)],
-            capture_output=True, text=True, timeout=120)
-        if grab.returncode or not frame.is_file():
+        # Brightest expressive frame (15 Dec 2026: middle frame was a
+        # dark thermal shot, weak thumbnail). Sample 8 frames, score
+        # mean brightness + contrast, keep the best.
+        frame = None
+        best_score = -1.0
+        for i in range(8):
+            cand = Path(td) / f"frame{i}.jpg"
+            at = duration * (0.08 + 0.84 * i / 7)
+            grab = subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-ss", f"{at:.2f}",
+                 "-i", str(clip_path), "-frames:v", "1", str(cand)],
+                capture_output=True, text=True, timeout=120)
+            if grab.returncode or not cand.is_file():
+                continue
+            try:
+                small = Image.open(cand).convert("L").resize((90, 160))
+                px = list(small.getdata())
+                mean = sum(px) / len(px)
+                var = sum((v - mean) ** 2 for v in px) / len(px)
+                score = mean + var ** 0.5
+            except Exception:
+                continue
+            if score > best_score:
+                best_score, frame = score, cand
+        if frame is None:
             return None
         image = Image.open(frame).convert("RGB")
         scale = max(1080 / image.width, 1920 / image.height)
@@ -766,6 +791,14 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
     loudness_ok, loudness_lufs, loudness_reason = check_loudness(OUT / "pixelvice_short.mp4")
     if not loudness_ok:
         raise RuntimeError(f"Preflight failed: {loudness_reason}.")
+    try:
+        from .quality_control import check_brightness as _cb
+    except ImportError:
+        from quality_control import check_brightness as _cb
+    bright_ok, _luma, bright_reason = _cb(OUT / "pixelvice_short.mp4")
+    print(f"Brightness gate: {bright_reason}", flush=True)
+    if not bright_ok:
+        raise RuntimeError(f"Preflight failed: {bright_reason}.")
     # Voice-clarity diagnostic (11 Dec): the presence band (2-4 kHz)
     # vs the low band (<300 Hz). A WARNING only, not a hard gate — the
     # ratio depends on the content's own spectrum (a male voice's

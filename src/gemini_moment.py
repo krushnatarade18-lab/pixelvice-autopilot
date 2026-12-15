@@ -162,9 +162,11 @@ def gemini_title(creator, game, reason, hook, excerpt):
         return None
     prompt = (
         "Write ONE YouTube Shorts title for a gaming clip. Style: bold "
-        "claim, specific, curiosity, under 60 characters, no clickbait "
-        "lies, no hashtags, no emojis. Examples: 'I ranked up 1593% in "
-        "ONE GAME', 'He screamed so loud the mic broke'.\n"
+        "claim, specific, curiosity, under 60 characters, MUST contain a "
+        "number, the game name, or a curiosity word (impossible, "
+        "insane, screamed, broke). No clickbait lies, no hashtags, no "
+        "emojis. Examples: 'I ranked up 1593% in ONE GAME', 'He "
+        "screamed so loud the mic broke in GTA 6'.\n"
         f"Creator: {creator}\nGame: {game}\nWhat happens: {reason}\n"
         f"Creator's first excited words: {hook}\n"
         f"Transcript excerpt: {excerpt[:300]}\n"

@@ -316,7 +316,7 @@ def measure_loudness_lufs(path):
     return measure_loudness(path)[0]
 
 
-def check_loudness(path, target=-14.0, low=-18.0, high=-10.0,
+def check_loudness(path, target=-14.0, low=-15.5, high=-12.0,
                    true_peak_max=-1.0):
     """Loudness gate: ~-14 LUFS integrated AND true peak <= -1 dBTP.
 
@@ -373,3 +373,33 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def measure_mean_luma(path):
+    """Mean frame brightness (0-255) sampled at 1 fps, or None."""
+    import re as _re
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-v", "info", "-i", str(path),
+             "-vf", "fps=1,signalstats,metadata=print:key=lavfi.signalstats.YAVG",
+             "-f", "null", "-"], capture_output=True, text=True, timeout=180)
+    except (subprocess.SubprocessError, OSError):
+        return None
+    values = [float(v) for v in _re.findall(r"YAVG=([0-9.]+)", result.stderr or "")]
+    if not values:
+        return None
+    return round(sum(values) / len(values), 2)
+
+
+def check_brightness(path, minimum=42.0):
+    """Dark-footage gate: mean luma must clear ``minimum``/255.
+
+    15 Dec 2026: under-bridge dark footage (fbMGQBV1CI4) held only
+    50% of viewers vs 70% the day before. Unmeasurable = fail.
+    """
+    luma = measure_mean_luma(path)
+    if luma is None:
+        return False, None, "brightness could not be measured"
+    if luma < minimum:
+        return False, luma, f"video too dark: mean luma {luma:.0f}/255 (< {minimum:.0f})"
+    return True, luma, f"brightness mean luma {luma:.0f}/255"

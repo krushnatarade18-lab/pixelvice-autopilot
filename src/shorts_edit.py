@@ -568,7 +568,7 @@ def headline_overlay_filters(timeline, headline_paths, base_label="0:v"):
 _LOUDNORM_JSON_RE = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}")
 
 
-def measure_loudnorm(audio_path, target_i=-16, target_tp=-1.5, target_lra=11,
+def measure_loudnorm(audio_path, target_i=-14.5, target_tp=-1.5, target_lra=11,
                      timeout=FFMPEG_MEASURE_TIMEOUT):
     """Measure a narration file's loudness for a linear loudnorm.
 
@@ -653,7 +653,7 @@ def final_audio_mix_filters(duration, peak_start=None, peak_end=None,
     """
     if loudnorm_measured:
         loudnorm_filter = (
-            "loudnorm=I=-16:TP=-1.5:LRA=11:"
+            "loudnorm=I=-14.5:TP=-1.5:LRA=11:"
             f"measured_I={loudnorm_measured['input_i']}:"
             f"measured_TP={loudnorm_measured['input_tp']}:"
             f"measured_LRA={loudnorm_measured['input_lra']}:"
@@ -698,7 +698,7 @@ def final_audio_mix_filters_narration_free(duration, loudnorm_measured=None):
     """
     if loudnorm_measured:
         loudnorm_filter = (
-            "loudnorm=I=-16:TP=-1.5:LRA=11:"
+            "loudnorm=I=-14.5:TP=-1.5:LRA=11:"
             f"measured_I={loudnorm_measured['input_i']}:"
             f"measured_TP={loudnorm_measured['input_tp']}:"
             f"measured_LRA={loudnorm_measured['input_lra']}:"
@@ -775,15 +775,15 @@ def apply_loudness_target(path, target_i=-14.0, timeout=FFMPEG_MEASURE_TIMEOUT):
         print("Final loudness unreadable; leaving the mix as-is.", flush=True)
         return None
     gain = float(target_i) - input_i
-    # True-peak leg (14 Dec 2026): even at target loudness, pull the
-    # gain down when TP would fail the -1 dBTP QC gate after AAC.
     try:
         input_tp = float(measured["input_tp"])
     except (KeyError, TypeError, ValueError):
         input_tp = None
-    if input_tp is not None and input_tp + gain > -1.5:
-        gain = -1.5 - input_tp
-    if abs(gain) < 0.5 and (input_tp is None or input_tp <= -1.0):
+    # 15 Dec 2026 root cause: capping gain by true peak left peaky
+    # audio at -16 LUFS (fbMGQBV1CI4, 50% stayed vs 70% at -14.6).
+    # Peaks are tamed by compressor+limiter in the correction chain
+    # below, so the full loudness gain is applied.
+    if abs(gain) < 0.4 and (input_tp is None or input_tp <= -1.0):
         return round(input_i, 2)
     gain = max(-12.0, min(12.0, gain))
     print(f"Final loudness {input_i:.2f} LUFS; applying {gain:+.2f} dB to reach "
@@ -792,12 +792,39 @@ def apply_loudness_target(path, target_i=-14.0, timeout=FFMPEG_MEASURE_TIMEOUT):
     try:
         _run(["ffmpeg", "-y", "-i", str(path),
               "-map", "0:v", "-map", "0:a",
-              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:level=false",
+              "-af", f"acompressor=threshold=-14dB:ratio=4:attack=5:release=120,volume={gain:.2f}dB,alimiter=limit=0.84:level=false",
               "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
               "-ar", "48000", "-ac", "2", str(tmp)],
              timeout=timeout, label="loudness target")
     except (RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"Loudness correction failed ({exc}); leaving the mix as-is.", flush=True)
+        return round(input_i, 2)
+    tmp.replace(path)
+    # Verify: limiter/compressor eat some gain; one bounded second
+    # correction when still >0.7 LUFS off target.
+    again = measure_loudnorm(path, target_i=target_i)
+    if again is not None:
+        try:
+            now_i = float(again["input_i"])
+        except (TypeError, ValueError):
+            now_i = None
+        if now_i is not None and abs(float(target_i) - now_i) > 0.7:
+            return apply_loudness_target_once(path, target_i, now_i, timeout)
+        if now_i is not None:
+            return round(now_i, 2)
+    return round(input_i + gain, 2)
+
+
+def apply_loudness_target_once(path, target_i, input_i, timeout):
+    gain = max(-6.0, min(6.0, float(target_i) - input_i))
+    tmp = path.with_suffix(".loud2.mp4")
+    try:
+        _run(["ffmpeg", "-y", "-i", str(path), "-map", "0:v", "-map", "0:a",
+              "-af", f"acompressor=threshold=-14dB:ratio=4:attack=5:release=120,volume={gain:.2f}dB,alimiter=limit=0.84:level=false",
+              "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+              "-ar", "48000", "-ac", "2", str(tmp)],
+             timeout=timeout, label="loudness target pass 2")
+    except (RuntimeError, subprocess.CalledProcessError):
         return round(input_i, 2)
     tmp.replace(path)
     return round(input_i + gain, 2)
@@ -944,9 +971,9 @@ def premium_grade_filters(face=False):
     is why the >=720p quality gate (refcopy) rejects low-res sources.
     """
     if face:
-        return ("hqdn3d=2:2:4:4,eq=contrast=1.06:saturation=1.12:gamma=0.99,"
+        return ("hqdn3d=2:2:4:4,eq=contrast=1.06:saturation=1.12:gamma=1.05:brightness=0.02,"
                 "cas=0.4,unsharp=5:5:0.7")
-    return ("hqdn3d=1.5:1.5:3:3,eq=contrast=1.14:saturation=1.32:gamma=0.97,"
+    return ("hqdn3d=1.5:1.5:3:3,eq=contrast=1.12:saturation=1.30:gamma=1.10:brightness=0.03,"
             "colorbalance=rs=0.04:gs=0.00:bs=-0.03,"
             "cas=0.6,unsharp=5:5:0.55,vignette=PI/6")
 
@@ -1177,24 +1204,33 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                     source_dims[0], source_dims[1], margin_w, margin_h, facecam_box)
                 fx, fy = int(facecam_box["x"]), int(facecam_box["y"])
                 fw, fh = int(facecam_box["w"]), int(facecam_box["h"])
+                # Full framing (Krishna 15 Dec 22:23): whole character
+                # and whole gameplay visible — fit inside the zone,
+                # never centre-crop the middle only. Blurred fill
+                # behind the gameplay instead of cropping sides off.
                 video_filter = (
-                    f"[0:v]split=2[facesrc][gamesrc];"
-                    f"[facesrc]crop={fw}:{fh}:{fx}:{fy},scale={width}:{facecam_zone_h}:flags=lanczos,"f"{premium_grade_filters(face=True)},setsar=1,format=rgba[face_scaled];"
+                    f"[0:v]split=3[facesrc][gamesrc][gamebg];"
+                    f"[facesrc]crop={fw}:{fh}:{fx}:{fy},scale={width}:{facecam_zone_h}:force_original_aspect_ratio=decrease:flags=lanczos,pad={width}:{facecam_zone_h}:(ow-iw)/2:(oh-ih)/2:black,"f"{premium_grade_filters(face=True)},setsar=1,format=rgba[face_scaled];"
                     f"[face_scaled][2:v]alphamerge[face_r];"
-                    f"[gamesrc]scale={scaled_w}:{scaled_h}:flags=lanczos,crop={margin_w}:{margin_h}:{crop_x}:{crop_y},fps={FPS},"
+                    f"[gamebg]scale={width}:{game_zone_h}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{game_zone_h},gblur=sigma=40,eq=brightness=-0.10[gbg];"
+                    f"[gamesrc]scale={width}:-2:flags=lanczos,fps={FPS},"
                     + slowmo
-                    + f"{_motion_filter(index, width, game_zone_h, frames=frames, steady=steady)},"
-                    f"{premium_grade_filters()},setsar=1[game];"
+                    + f"{premium_grade_filters()},setsar=1[gfg];"
+                    f"[gbg][gfg]overlay=(W-w)/2:(H-h)/2[game];"
                     "[face_r][game]vstack=inputs=2[stacked];"
                     "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
                     "[stacked][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
                 )
             else:
+                # Full framing: whole frame visible (fit width),
+                # blurred fill top/bottom — no middle-only crop.
                 video_filter = (
-                    f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},fps={FPS},"
+                    f"[0:v]split=2[bgsrc][fgsrc];"
+                    f"[bgsrc]scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},gblur=sigma=40,eq=brightness=-0.10[bbg];"
+                    f"[fgsrc]scale={width}:-2:flags=lanczos,fps={FPS},"
                     + slowmo
-                    + f"{_motion_filter(index, width, height, frames=frames, steady=steady)},"
-                    f"{premium_grade_filters()},setsar=1[base];"
+                    + f"{premium_grade_filters()},setsar=1[bfg];"
+                    f"[bbg][bfg]overlay=(W-w)/2:(H-h)/2[base];"
                     "[1:v]format=rgba,fade=t=in:st=0:d=0.18:alpha=1[ui];"
                     "[base][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
                 )
