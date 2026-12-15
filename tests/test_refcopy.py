@@ -269,7 +269,7 @@ class SeoTests(unittest.TestCase):
     def test_reference_description_is_one_line_plus_hashtags(self):
         desc = build_reference_description(
             {"creator_name": "Typical Gamer", "game": "Fortnite"})
-        self.assertIn("Fortnite gameplay with Typical Gamer!", desc)
+        self.assertIn("Fortnite moment with Typical Gamer", desc)
         self.assertIn("#Shorts", desc)
         self.assertNotIn("What happens", desc)
         # 15 Dec analysis: one comment-inviting question is intentional

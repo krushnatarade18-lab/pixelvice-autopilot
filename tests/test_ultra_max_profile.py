@@ -141,8 +141,8 @@ class WordCaptionFilterTest(unittest.TestCase):
         result = subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
              "-i", "testsrc2=size=810x1440:rate=60", "-t", "2",
-             "-vf", filters, "-c:v", "libx264", "-preset", "veryfast",
-             "-crf", "21", "/tmp/caption_apos_test.mp4"],
+             "-vf", filters, "-c:v", "libx264", "-preset", "medium",
+             "-crf", "19", "/tmp/caption_apos_test.mp4"],
             capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
 

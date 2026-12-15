@@ -912,7 +912,7 @@ def caption_pass_command(assembled_video, headline_paths, chain, out_label,
         "-filter_complex", chain,
         "-map", f"[{out_label}]", "-map", "0:a",
         "-t", f"{float(duration):.3f}",
-        "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+        "-r", str(FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "19",
         "-c:a", "copy", str(captioned_video)])
 
 
@@ -970,12 +970,22 @@ def premium_grade_filters(face=False):
     source — they cannot create real 4K detail from a 360p source, which
     is why the >=720p quality gate (refcopy) rejects low-res sources.
     """
+    # v2 (15 Dec 2026, Krishna: next-level quality, open-source only).
+    # Researched AI upscalers: Real-ESRGAN (BSD-3) / GFPGAN (Apache-2.0)
+    # are license-safe but CPU-only Actions cannot run them on 2160
+    # frames (1080x1920x60fpsx36s) inside the 60-min job; CodeFormer is
+    # non-commercial (rejected). Best feasible stack = pro ffmpeg grade:
+    # denoise -> S-curve -> vibrance -> eq -> cas -> luma-only unsharp.
+    # atadenoise/deband tested and dropped: too slow + file bloat.
     if face:
-        return ("hqdn3d=2:2:4:4,eq=contrast=1.06:saturation=1.12:gamma=1.05:brightness=0.02,"
-                "cas=0.4,unsharp=5:5:0.7")
-    return ("hqdn3d=1.5:1.5:3:3,eq=contrast=1.12:saturation=1.30:gamma=1.10:brightness=0.03,"
+        return ("hqdn3d=2:2:4:4,curves=all='0/0 0.25/0.24 0.5/0.52 0.75/0.77 1/1',"
+                "vibrance=intensity=0.18,eq=contrast=1.05:saturation=1.10:gamma=1.04:brightness=0.02,"
+                "cas=0.5,unsharp=5:5:0.7:5:5:0")
+    return ("hqdn3d=1.2:1.2:3:3,curves=all='0/0 0.25/0.22 0.5/0.52 0.75/0.78 1/1',"
+            "vibrance=intensity=0.25:rbal=1.08:gbal=1:bbal=0.92,"
+            "eq=contrast=1.08:saturation=1.14:gamma=1.06:brightness=0.02,"
             "colorbalance=rs=0.04:gs=0.00:bs=-0.03,"
-            "cas=0.6,unsharp=5:5:0.55,vignette=PI/6")
+            "cas=0.75,unsharp=5:5:0.6:5:5:0,vignette=PI/6")
 
 
 def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=None, temp_root=None, narration_script=None,
@@ -1239,7 +1249,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                 "-filter_complex",
                 video_filter + audio_filter.rstrip(";"),
                 "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS), "-t", f"{scene_duration:.3f}",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "19",
                 "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
             ]
         else:
@@ -1252,7 +1262,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                 f"{premium_grade_filters()},setsar=1,format=yuv420p[v];"
                 f"[1:a]atrim=duration={scene_duration:.3f},asetpts=PTS-STARTPTS[seg_audio]",
                 "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS),
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "19",
                 "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
             ]
         try:
@@ -1339,7 +1349,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
             "-filter_complex", ";".join(video_chain + audio_chain),
             "-map", f"[{video_label}]", "-map", f"[{audio_label}]",
             "-t", f"{assembled_seconds:.3f}",
-            "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+            "-r", str(FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "19",
             "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
             str(assembled_video)], timeout=FFMPEG_ASSEMBLY_TIMEOUT, label="xfade assembly")
     else:
