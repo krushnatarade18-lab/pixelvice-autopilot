@@ -316,7 +316,7 @@ def measure_loudness_lufs(path):
     return measure_loudness(path)[0]
 
 
-def check_loudness(path, target=-14.0, low=-15.5, high=-12.0,
+def check_loudness(path, target=-14.0, low=-15.0, high=-12.5,
                    true_peak_max=-1.0):
     """Loudness gate: ~-14 LUFS integrated AND true peak <= -1 dBTP.
 

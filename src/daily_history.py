@@ -11,7 +11,7 @@ import); pipeline imports this module instead.
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,7 +90,29 @@ def record(fingerprint, entry, root=None):
     }
     if entry.get("video_id"):
         new_entry["video_id"] = entry["video_id"]
+    if entry.get("source_video_id"):
+        new_entry["source_video_id"] = entry["source_video_id"]
     new_entry["recorded_at_utc"] = entry.get("recorded_at_utc") or datetime.now(timezone.utc).isoformat()
     history["runs"].append(new_entry)
     _save_history(history, root)
     return True
+
+
+def recent_source_ids(days=3, root=None, now=None):
+    """Source video ids used in the last ``days`` days (16 Dec 2026:
+    the same Peanut source was picked 3 days running — never again)."""
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    out = set()
+    for row in load_history(root)["runs"]:
+        sid = str(row.get("source_video_id") or "").strip()
+        if not sid:
+            continue
+        try:
+            when = datetime.fromisoformat(str(row.get("recorded_at_utc", "")))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        if when >= cutoff:
+            out.add(sid)
+    return out

@@ -58,7 +58,7 @@ RANKED = RANKED_PATH
 # (bestvideo[height<=2160]) could pick a 360p video-only stream when a
 # client returned nothing better, wasting the attempt on a download the
 # quality gate then rejects.
-FORMAT = "bestvideo[height<=2160][height>=720]+bestaudio/best[height>=720]"
+FORMAT = "bestvideo[height<=2160][height>=1080]+bestaudio/bestvideo[height<=2160][height>=720]+bestaudio/best[height>=720]"
 # Download fallback chain: (player_client or None for yt-dlp defaults,
 # use_cookies). Proven on the runner 13 Dec 2026 (download-diag run
 # 49068508218) after run #52 failed all 6 candidates with "Requested

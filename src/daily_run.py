@@ -571,8 +571,14 @@ def run_main_path(audio_override=None):
     if not candidates:
         print("Top-video path: no ranked candidates available.")
         return None
+    recent_sources = daily_history.recent_source_ids(days=3)
+    if recent_sources:
+        print(f"Excluding source videos used in last 3 days: {sorted(recent_sources)}")
     gated = []
     for candidate in candidates:
+        if str(candidate.get("video_id", "")).strip() in recent_sources:
+            print(f"Skipping {candidate.get('video_id', '')}: source used in last 3 days.")
+            continue
         relevant, reason = is_gta_relevant(candidate)
         if relevant:
             gated.append(candidate)

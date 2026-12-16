@@ -37,8 +37,12 @@ PROMPT = """Watch this gaming video (screen and audio) and find the single
 best moment for a YouTube Short: the funniest, most unexpected, or most
 emotional reaction part where viewers would stop and watch — the creator
 laughing, shouting, shocked, or something surprising happening in the game.
-Ignore menus, character creation, shopping, waiting, walking around with
-nothing happening, and calm talking.
+Ignore menus, pause screens, character creation, shopping, waiting,
+walking around with nothing happening, and calm talking. HARD RULES:
+the first 3 seconds must already show real gameplay with the reaction
+starting (never a menu, pause screen, or setup talk), gameplay must be
+visible for the majority of the moment, and a rant with little gameplay
+scores below 60 however loud it is.
 
 Reply with ONLY a JSON object, no other text:
 {"start_seconds": <number>, "end_seconds": <number>, "score": <0-100>,
@@ -46,7 +50,7 @@ Reply with ONLY a JSON object, no other text:
  "hook": "<the creator's exact first excited words in this moment>"}
 
 Rules: the moment must be one continuous part, 20 to 90 seconds, starting
-a few seconds BEFORE the reaction so the hook lands immediately, ending
+at most 2 seconds before the reaction so the hook lands in the first 3 seconds, ending
 right after the payoff. Score honestly: 90+ only for a genuinely hilarious
 or shocking moment, below 60 if nothing is really funny."""
 

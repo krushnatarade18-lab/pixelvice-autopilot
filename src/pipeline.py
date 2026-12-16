@@ -869,6 +869,7 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
     (OUT / "metadata.json").write_text(json.dumps({
         "title": seo["title"],
         "content_fingerprint": content_fingerprint(topic),
+        "source_video_id": topic.get("source_video_id", ""),
         "description": seo["description"] + f"{attribution_note}",
         "tags": seo["tags"],
         "thumbnail": "thumbnail.jpg" if thumbnail_path else None,
@@ -1208,7 +1209,7 @@ def upload_video():
     })
     (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     record_published_moment(fingerprint, receipt)
-    record_daily_history(fingerprint, {"status": "published", "title": receipt["title"], "video_id": video_id})
+    record_daily_history(fingerprint, {"status": "published", "title": receipt["title"], "video_id": video_id, "source_video_id": meta.get("source_video_id", "")})
     print("YouTube upload " + ("verified" if verified else "accepted (verification unavailable)") + ":",
           video_id, "| privacy:", receipt["privacy_status"])
     return receipt
