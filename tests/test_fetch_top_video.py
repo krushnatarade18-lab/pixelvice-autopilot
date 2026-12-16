@@ -170,7 +170,7 @@ class FetchTopVideoTests(unittest.TestCase):
         # to 2160p. The old 720p cap threw away quality for no reason.
         self.assertEqual(
             fetch.FORMAT,
-            "bestvideo[height<=2160][height>=720]+bestaudio/best[height>=720]")
+            "bestvideo[height<=2160][height>=1080]+bestaudio/bestvideo[height<=2160][height>=720]+bestaudio/best[height>=720]")
 
     def test_retry_succeeds_on_third_attempt(self):
         fake = FakeYtDlp([1, 1, 0])

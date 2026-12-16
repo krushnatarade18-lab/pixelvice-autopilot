@@ -13,7 +13,7 @@ class NextLevelTests(unittest.TestCase):
     def test_loudness_gate_tight(self):
         import inspect
         sig = inspect.signature(quality_control.check_loudness)
-        assert sig.parameters["low"].default == -15.5
+        assert sig.parameters["low"].default == -15.0
         assert sig.parameters["high"].default == -12.0
 
     def test_hook_late_tighter(self):
