@@ -58,7 +58,9 @@ RANKED = RANKED_PATH
 # (bestvideo[height<=2160]) could pick a 360p video-only stream when a
 # client returned nothing better, wasting the attempt on a download the
 # quality gate then rejects.
-FORMAT = "bestvideo[height<=2160][height>=1080]+bestaudio/bestvideo[height<=2160][height>=720]+bestaudio/best[height>=720]"
+# Cap at 1080p: 1440p/4K full-stream downloads filled the runner disk
+# (run #67, 16 Dec 2026, "No space left on device").
+FORMAT = "bestvideo[height<=1080][height>=720]+bestaudio/best[height>=720]"
 # Download fallback chain: (player_client or None for yt-dlp defaults,
 # use_cookies). Proven on the runner 13 Dec 2026 (download-diag run
 # 49068508218) after run #52 failed all 6 candidates with "Requested
@@ -244,6 +246,8 @@ def download_candidate(candidate, dest_dir=None, attempts=MAX_ATTEMPTS,
                 detail = (result.stderr or result.stdout or "").strip().splitlines()
                 detail = f": {detail[-1]}" if detail else ""
             print(f"yt-dlp failed for {video_id} (attempt {attempt}){detail}")
+            for partial in dest.glob(f"{video_id}.*"):
+                partial.unlink(missing_ok=True)
             if attempt < total:
                 time.sleep(backoff_seconds)
     finally:

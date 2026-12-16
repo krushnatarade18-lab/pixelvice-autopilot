@@ -20,7 +20,7 @@ class T(unittest.TestCase):
     def test_prompt_hard_rules(self):
         self.assertIn("pause screens", PROMPT); self.assertIn("first 3 seconds", PROMPT)
     def test_format_prefers_1080(self):
-        self.assertIn("height>=1080", FORMAT)
+        self.assertIn("height<=1080", FORMAT)
     def test_loudness_tight(self):
         sig=inspect.signature(quality_control.check_loudness)
         self.assertEqual(sig.parameters['low'].default, -15.0)
