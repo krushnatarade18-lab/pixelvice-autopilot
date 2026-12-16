@@ -167,7 +167,7 @@ jobs:
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: python -u src/daily_run.py
       - name: Persist verified upload fingerprint to prevent future duplicates
-        if: success()
+        if: always()
         run: |
           if [ -f state/published_moments.json ]; then
             git config user.name "github-actions[bot]"
@@ -176,7 +176,7 @@ jobs:
             if [ -f state/daily_history.json ]; then git add state/daily_history.json; fi
             if ! git diff --cached --quiet; then
               git commit -m "Record verified Pixelvice upload fingerprint"
-              git push
+              for i in 1 2 3; do git pull --rebase && git push && break || sleep 5; done
             else
               echo "No new published-moment state to save."
             fi

@@ -1196,6 +1196,15 @@ def upload_video():
     if not video_id:
         raise RuntimeError("YouTube upload response did not include a video ID.")
 
+    # ATOMIC RECEIPT (16 Dec record-loss fix): write receipt + state
+    # IMMEDIATELY after insert, before verification can raise.
+    early = {"video_id": video_id, "title": meta.get("title", ""),
+             "privacy_status": "private" if publish_at else "public",
+             "publish_at": publish_at, "duplicate_prevented": False,
+             "content_fingerprint": fingerprint, "verified": False}
+    (OUT / "upload_receipt.json").write_text(json.dumps(early, indent=2) + "\n", encoding="utf-8")
+    record_published_moment(fingerprint, early)
+    record_daily_history(fingerprint, {"status": "published", "title": early["title"], "video_id": video_id, "source_video_id": meta.get("source_video_id", "")})
     # Confirm the video exists and its configured privacy state matches
     # when YouTube lets us read it back; the insert receipt is proof of
     # upload, so an unavailable read-back must not fail a good upload.
