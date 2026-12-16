@@ -669,11 +669,19 @@ def run_main_path(audio_override=None):
             "No written reuse permission is recorded for this video."
         )
         print("Rendering Short (32-beat edit + QC)...", flush=True)
-        pipeline.render(topic, script, None,
-                        gameplay_clips=[gameplay_clip], footage_note=footage_note,
-                        target_duration_seconds=float(
-                            moment["clip_end_seconds"] - moment["clip_start_seconds"]),
-                        facecam_box=facecam_box)
+        try:
+            pipeline.render(topic, script, None,
+                            gameplay_clips=[gameplay_clip], footage_note=footage_note,
+                            target_duration_seconds=float(
+                                moment["clip_end_seconds"] - moment["clip_start_seconds"]),
+                            facecam_box=facecam_box)
+        except RuntimeError as exc:
+            # QC gate (brightness/loudness/hook) rejected this moment:
+            # never upload it, but do not lose the day — try the next
+            # candidate (run #63, 16 Dec: dark footage crashed the run).
+            print(f"QC rejected {video_id}: {exc}; trying the next candidate.",
+                  flush=True)
+            continue
 
         print("Render done, QC passed.", flush=True)
         print("Uploading to YouTube (scheduled 22:00 IST)...", flush=True)
