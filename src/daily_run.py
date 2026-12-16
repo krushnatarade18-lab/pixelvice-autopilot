@@ -558,146 +558,172 @@ def build_topic(candidate, moment, fingerprint, game):
     }
 
 
-def run_main_path(audio_override=None):
-    """Try the yt-dlp top-video path. Returns the upload receipt or None.
+def _prepare_entry(candidate):
+    """Download one candidate, detect moment, extract clip, score it.
 
-    Ultra-max (9 Dec 2026): candidates are filtered by the GTA 6
-    relevance gate FIRST (title/description must show GTA 6 gameplay;
-    music/dance/IRL/meme rejected), then the top gated candidates are
-    tried. If nothing passes the gate, the run reports
-    "no GTA 6 moment today" and uploads nothing.
-    """
+    Returns an entry dict or None. Never raises: one bad candidate must
+    not lose the day (16 Dec lesson)."""
+    video_id = str(candidate.get("video_id", "")).strip()
+    video_path = fetch_top_video.download_candidate(candidate)
+    if video_path is None:
+        return None
+    heatmap = fetch_most_replayed(video_id)
+    moment = None
+    clip_path = None
+    try:
+        moment = gemini_top_moment(video_id, video_path)
+        if moment is None:
+            moment = detect_top_moment(
+                video_path,
+                source_score=candidate.get("audience_response_score"),
+                heatmap=heatmap)
+        if moment is None:
+            print(f"No usable moment detected in {video_id}.")
+            return None
+        clip_path = DOWNLOAD_DIR / f"clip_{video_id}.mp4"
+        extract_clip(video_path, moment["clip_start_seconds"],
+                     moment["clip_end_seconds"], clip_path)
+    except Exception as exc:
+        print(f"Could not prepare a clip from {video_id}: "
+              f"{type(exc).__name__}: {exc}")
+        return None
+    finally:
+        fetch_top_video.delete_download(video_path)
+    creator = str(candidate.get("configured_creator")
+                  or candidate.get("channel_title") or "the creator").strip()
+    topic_title = f"A standout {detected_game_for_candidate(candidate)} moment from {creator}"
+    fingerprint = daily_history.make_fingerprint(
+        video_id, moment["clip_start_seconds"],
+        moment["clip_end_seconds"], topic_title)
+    if daily_history.already_done(fingerprint):
+        print(f"Skipping {video_id}: moment already handled.")
+        return None
+    duration = float(moment["clip_end_seconds"] - moment["clip_start_seconds"])
+    try:
+        from src.retention_score import score_moment
+    except ImportError:
+        from retention_score import score_moment
+    signals = moment.get("moment_signals") or {}
+    score, parts = score_moment(
+        clip_path, title=candidate.get("title", ""),
+        moment_score=signals.get("gemini_score") or moment.get("viral_score"),
+        duration=duration)
+    print(f"Tournament candidate {video_id} ({creator}): retention "
+          f"{score}/100 {parts}", flush=True)
+    return {"candidate": candidate, "moment": moment, "clip_path": clip_path,
+            "creator": creator, "fingerprint": fingerprint,
+            "duration": duration, "score": score, "parts": parts}
+
+
+def _render_entry(entry):
+    """Render + QC + upload one tournament entry. Receipt or None."""
+    candidate, moment = entry["candidate"], entry["moment"]
+    clip_path, creator = entry["clip_path"], entry["creator"]
+    topic = build_topic(candidate, moment, entry["fingerprint"],
+                        detected_game_for_candidate(candidate))
+    script = moment.get("transcript_excerpt", "") or topic.get("transcript_excerpt", "")
+    facecam_box = None
+    try:
+        from src.refcopy import detect_facecam_box
+    except ImportError:
+        from refcopy import detect_facecam_box
+    try:
+        facecam_box = detect_facecam_box(clip_path)
+    except Exception as exc:
+        print(f"Facecam detection failed ({exc}); full-frame gameplay.")
+    print(f"Facecam: {facecam_box}" if facecam_box
+          else "No facecam — gameplay fills the frame.", flush=True)
+    gameplay_clip = {
+        "path": clip_path, "start_seconds": 0.0,
+        "end_seconds": entry["duration"], "creator_name": creator,
+        "agreement_reference": AGREEMENT_REFERENCE,
+        "attribution_required": True,
+        "attribution_text": f"Gameplay clip: {creator}",
+    }
+    footage_note = (
+        f"Top-ranked creator video from {creator}, downloaded with yt-dlp "
+        "at the user's explicit direction, with creator attribution. "
+        "No written reuse permission is recorded for this video.")
+    print(f"Rendering tournament winner candidate "
+          f"(retention {entry['score']}/100) + QC...", flush=True)
+    try:
+        pipeline.render(topic, script, None,
+                        gameplay_clips=[gameplay_clip],
+                        footage_note=footage_note,
+                        target_duration_seconds=entry["duration"],
+                        facecam_box=facecam_box)
+    except RuntimeError as exc:
+        print(f"QC rejected candidate: {exc}", flush=True)
+        return None
+    print("Render done, QC passed. Uploading (scheduled 22:00 IST)...",
+          flush=True)
+    receipt = pipeline.upload_video()
+    if not receipt or not receipt.get("video_id"):
+        # Upload record loss (16 Dec): never claim success without an ID.
+        print("UPLOAD RETURNED NO VIDEO ID — treating as failure.",
+              flush=True)
+        return None
+    print(f"Uploaded {receipt['video_id']} "
+          f"(privacy: {receipt.get('privacy_status')}, "
+          f"publishAt: {receipt.get('publish_at')}).", flush=True)
+    return receipt
+
+
+def run_main_path(audio_override=None):
+    """Tournament path (ultra rebuild 16 Dec): prepare up to 3 scored
+    moments from different candidates, render the strongest first,
+    fall back to the next on any QC/upload failure. A day is lost
+    only if every candidate fails."""
+    try:
+        from src.preflight import run_preflight
+    except ImportError:
+        from preflight import run_preflight
+    ok, problems = run_preflight(DOWNLOAD_DIR)
+    if not ok:
+        print(f"Preflight problems (continuing, self-healing): {problems}")
     candidates = ensure_ranked_candidates()
     if not candidates:
         print("Top-video path: no ranked candidates available.")
         return None
     recent_sources = daily_history.recent_source_ids(days=3)
-    if recent_sources:
-        print(f"Excluding source videos used in last 3 days: {sorted(recent_sources)}")
     gated = []
     for candidate in candidates:
         if str(candidate.get("video_id", "")).strip() in recent_sources:
-            print(f"Skipping {candidate.get('video_id', '')}: source used in last 3 days.")
             continue
         relevant, reason = is_gta_relevant(candidate)
         if relevant:
             gated.append(candidate)
         else:
-            print(f"Skipping {candidate.get('video_id', '')}: not a GTA 6 "
-                  f"gameplay candidate ({reason}).")
+            print(f"Skipping {candidate.get('video_id', '')}: "
+                  f"not GTA 6 gameplay ({reason}).")
     if not gated:
         print("no GTA 6 moment today")
         return None
+    entries = []
     for candidate in gated[:MAX_CANDIDATES]:
-        video_id = str(candidate.get("video_id", "")).strip()
-        video_path = fetch_top_video.download_candidate(candidate)
-        if video_path is None:
-            continue
-        # Most-replayed data for this video only (a boost for the moment
-        # detector — where viewers stopped and watched). Bounded, and a
-        # failure just means no boost, never a blocker.
-        heatmap = fetch_most_replayed(video_id)
-        moment = None
-        clip_path = None
+        if len(entries) >= 3:
+            break
+        entry = _prepare_entry(candidate)
+        if entry:
+            entries.append(entry)
+    if not entries:
+        print("Top-video path: no candidate produced a usable clip.")
+        return None
+    entries.sort(key=lambda e: e["score"], reverse=True)
+    print("Tournament order: " + ", ".join(
+        f"{e['candidate'].get('video_id')}={e['score']}" for e in entries),
+        flush=True)
+    for entry in entries:
         try:
-            moment = gemini_top_moment(video_id, video_path)
-            if moment is None:
-                moment = detect_top_moment(
-                    video_path,
-                    source_score=candidate.get("audience_response_score"),
-                    heatmap=heatmap)
-            if moment is None:
-                print(f"No usable moment detected in {video_id}; trying the next candidate.")
-                continue
-            clip_path = DOWNLOAD_DIR / f"clip_{video_id}.mp4"
-            extract_clip(video_path, moment["clip_start_seconds"],
-                         moment["clip_end_seconds"], clip_path)
-            print(f"Extracted {clip_path.name} "
-                  f"({moment['clip_end_seconds'] - moment['clip_start_seconds']:.0f}s "
-                  f"from {video_id}); full download will be deleted.")
+            receipt = _render_entry(entry)
         except Exception as exc:
-            print(f"Could not prepare a clip from {video_id}: {type(exc).__name__}: {exc}; "
-                  "trying the next candidate.")
-            continue
-        finally:
-            fetch_top_video.delete_download(video_path)
-        if moment is None or clip_path is None:
-            continue
-
-        creator = (
-            str(candidate.get("configured_creator") or candidate.get("channel_title") or "the creator").strip()
-        )
-        topic_title = f"A standout {detected_game_for_candidate(candidate)} moment from {creator}"
-        fingerprint = daily_history.make_fingerprint(
-            video_id, moment["clip_start_seconds"], moment["clip_end_seconds"], topic_title)
-        if daily_history.already_done(fingerprint):
-            print(f"Skipping {video_id}: this moment was already handled; trying the next candidate.")
-            continue
-        topic = build_topic(candidate, moment, fingerprint,
-                            detected_game_for_candidate(candidate))
-        # Reference copy (11 Dec 2026 FINAL): ZERO AI narration. The
-        # video's words are the creator's own — the transcript of the
-        # clip itself — not a generated script. Any --audio override is
-        # ignored for the same reason (the daily Short carries no AI
-        # voice at all).
-        if audio_override is not None:
-            print("Reference copy: --audio override ignored — the daily "
-                  "Short carries no AI narration.", flush=True)
-        script = moment.get("transcript_excerpt", "") or topic.get("transcript_excerpt", "")
-        # Two-part layout: detect the creator's facecam in the clip
-        # (face on top, gameplay below). None means no facecam — the
-        # gameplay fills the frame and none is invented.
-        facecam_box = None
-        try:
-            from src.refcopy import detect_facecam_box
-        except ImportError:
-            from refcopy import detect_facecam_box
-        try:
-            facecam_box = detect_facecam_box(clip_path)
-        except Exception as exc:
-            print(f"Facecam detection failed ({exc}); using full-frame gameplay.")
-        if facecam_box:
-            print(f"Facecam detected: {facecam_box}", flush=True)
-        else:
-            print("No facecam detected — gameplay fills the frame.", flush=True)
-        gameplay_clip = {
-            "path": clip_path,
-            "start_seconds": 0.0,
-            "end_seconds": float(moment["clip_end_seconds"] - moment["clip_start_seconds"]),
-            "creator_name": creator,
-            "agreement_reference": AGREEMENT_REFERENCE,
-            "attribution_required": True,
-            "attribution_text": f"Gameplay clip: {creator}",
-        }
-        footage_note = (
-            f"Top-ranked creator video from {creator}, downloaded with yt-dlp "
-            "(best quality up to 2160p) at the user's explicit direction, with creator attribution. "
-            "No written reuse permission is recorded for this video."
-        )
-        print("Rendering Short (32-beat edit + QC)...", flush=True)
-        try:
-            pipeline.render(topic, script, None,
-                            gameplay_clips=[gameplay_clip], footage_note=footage_note,
-                            target_duration_seconds=float(
-                                moment["clip_end_seconds"] - moment["clip_start_seconds"]),
-                            facecam_box=facecam_box)
-        except RuntimeError as exc:
-            # QC gate (brightness/loudness/hook) rejected this moment:
-            # never upload it, but do not lose the day — try the next
-            # candidate (run #63, 16 Dec: dark footage crashed the run).
-            print(f"QC rejected {video_id}: {exc}; trying the next candidate.",
-                  flush=True)
-            continue
-
-        print("Render done, QC passed.", flush=True)
-        print("Uploading to YouTube (scheduled 22:00 IST)...", flush=True)
-        receipt = pipeline.upload_video()
-        print(f"Top-video path complete: uploaded {receipt.get('video_id')} "
-              f"(privacy: {receipt.get('privacy_status')}).")
-        return receipt
-    print("Top-video path: no candidate produced a usable clip.")
+            print(f"Render/upload failed for candidate: "
+                  f"{type(exc).__name__}: {exc}; trying next.", flush=True)
+            receipt = None
+        if receipt:
+            return receipt
+    print("All tournament candidates failed QC/upload.")
     return None
-
 
 def main(argv=None):
     parser = argparse.ArgumentParser(

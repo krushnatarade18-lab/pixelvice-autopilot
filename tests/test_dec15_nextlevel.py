@@ -14,7 +14,7 @@ class NextLevelTests(unittest.TestCase):
         import inspect
         sig = inspect.signature(quality_control.check_loudness)
         assert sig.parameters["low"].default == -15.0
-        assert sig.parameters["high"].default == -12.0
+        assert sig.parameters["high"].default == -12.5
 
     def test_hook_late_tighter(self):
         assert refcopy.HOOK_LATE_SECONDS == 5.0
