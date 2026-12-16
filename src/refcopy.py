@@ -846,6 +846,27 @@ def build_reference_title(topic, moment=None):
     return title
 
 
+
+# --- Subscriber growth: series identity (16 Dec 2026 research) -----------
+# Shorts convert ~0.05-0.5% of views to subs; entertainment worst.
+# Biggest lever: a NAMED daily series + specific subscribe promise, so
+# the viewer can predict tomorrow's video. Every upload is an episode.
+SERIES_NAME = "GTA 6 Daily Moment"
+SERIES_PROMISE = "One insane GTA 6 moment every single day"
+SERIES_START = "2026-12-17"  # episode 1
+
+
+def series_episode(today=None):
+    """Episode number = days since series start (deterministic, no state)."""
+    from datetime import date
+    start = date.fromisoformat(SERIES_START)
+    cur = today or date.today()
+    return max(1, (cur - start).days + 1)
+
+
+def series_tag(today=None):
+    return f"{SERIES_NAME} #{series_episode(today)}"
+
 def build_reference_description(topic):
     """Ultra SEO description (Krishna 15 Dec 22:23): hook + keywords
     (game + creator + moment) + question + hashtags + credit.
@@ -862,6 +883,7 @@ def build_reference_description(topic):
         f"The funniest {game} moment with {creator} — watch till the end!"
         if creator else f"The funniest {game} moment — watch till the end!")
     lines.append("What would YOU do here? 👇")
+    lines.append(f"🎮 {series_tag()} — {SERIES_PROMISE}. Subscribe so you never miss tomorrow's moment! 🔔")
     tags = ["#Shorts", f"#{tag_game}", "#gaming", "#funny", "#viral"]
     if tag_game.lower() in ("gta6", "grandtheftautovi"):
         tags += ["#GTAVI", "#GTA"]
@@ -879,7 +901,8 @@ def build_seo_tags(topic):
     creator = str(topic.get("creator_name", "") or "").strip()
     game = detected_game(topic)
     tags = [game, f"{game} gameplay", f"{game} funny moments",
-            "gaming shorts", "funny gaming", "viral shorts"]
+            "gaming shorts", "funny gaming", "viral shorts",
+            "GTA 6 daily", "PixelVice"]
     if game.lower().replace(" ", "") in ("gta6", "grandtheftautovi"):
         tags += ["GTA 6", "GTA VI", "Grand Theft Auto 6", "GTA 6 clips"]
     if creator:
@@ -898,8 +921,9 @@ def build_pinned_comment(topic):
     creator = str(topic.get("creator_name", "") or "").strip()
     game = detected_game(topic)
     who = f"{creator} in {game}" if creator else game
-    return (f"What would YOU do here? 😂 Best comment gets pinned! "
-            f"More {who} moments every day — subscribe for daily Shorts! 🔔")
+    return (f"What would YOU do here? 😂 Best comment gets pinned!\n"
+            f"🎮 {series_tag()}: {SERIES_PROMISE} — subscribe and "
+            f"tomorrow\'s {who} moment lands in your feed first! 🔔")
 
 
 def title_has_number_or_claim(title):

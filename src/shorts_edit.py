@@ -527,6 +527,33 @@ def word_caption_filters(word_timings, width, height, facecam_zone_h=0):
     return ",".join(parts)
 
 
+
+def brand_filters(duration, width, height):
+    """Series identity + subscribe CTA (16 Dec 2026 subscriber research).
+
+    Viewers do not subscribe to a video with no author. Two small pills,
+    inside the reference look: series name top-left for the first 2s
+    (identity), and a specific tomorrow-promise CTA in the last 2.5s
+    (the moment the subscribe decision happens). Never covers centre
+    big words or captions.
+    """
+    if not duration or float(duration) < 6:
+        return ""
+    font = _caption_font()
+    small = max(30, int(height * 0.021))
+    cta = max(34, int(height * 0.026))
+    end_start = max(0.0, float(duration) - 2.5)
+    top = ("drawtext=fontfile={f}:text='PIXELVICE  •  GTA 6 DAILY':"
+           "fontsize={s}:fontcolor=white:borderw=3:bordercolor=black:"
+           "box=1:boxcolor=black@0.55:boxborderw=12:x=36:y={y}:"
+           "enable='between(t,0,2.0)'").format(f=font, s=small, y=int(height*0.035))
+    bottom = ("drawtext=fontfile={f}:text='SUBSCRIBE FOR TOMORROW\u2019S GTA 6 MOMENT':"
+              "fontsize={s}:fontcolor=white:borderw=3:bordercolor=black:"
+              "box=1:boxcolor=red@0.85:boxborderw=14:x=(w-text_w)/2:y={y}:"
+              "enable='between(t,{a:.3f},{b:.3f})'").format(
+                  f=font, s=cta, y=int(height*0.86), a=end_start, b=float(duration))
+    return top + "," + bottom
+
 def headline_overlay_filters(timeline, headline_paths, base_label="0:v"):
     """filter_complex fragment overlaying per-scene headline PNGs after the xfade.
 
@@ -1394,14 +1421,10 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
     caption_filters = word_caption_filters(
         word_timings, width, height,
         facecam_zone_h=(facecam_zone_h if two_part else 0)) if word_timings else ""
-    if big_filters and caption_filters:
-        chain_parts.append(f"[{base_label}]{big_filters},{caption_filters}[vout]")
-        out_label = "vout"
-    elif big_filters:
-        chain_parts.append(f"[{base_label}]{big_filters}[vout]")
-        out_label = "vout"
-    elif caption_filters:
-        chain_parts.append(f"[{base_label}]{caption_filters}[vout]")
+    brand = brand_filters(duration, width, height)
+    layers = [f for f in (big_filters, caption_filters, brand) if f]
+    if layers:
+        chain_parts.append(f"[{base_label}]" + ",".join(layers) + "[vout]")
         out_label = "vout"
     else:
         out_label = base_label
