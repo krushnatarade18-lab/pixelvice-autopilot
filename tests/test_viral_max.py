@@ -86,7 +86,8 @@ class SeoMetadataTests(unittest.TestCase):
         self.assertIn("Grand Theft Auto VI moment with Typical Gamer", meta["description"])  # 15 Dec SEO
         self.assertIn("#Shorts", meta["description"])
         self.assertNotIn("What happens", meta["description"])
-        self.assertNotIn("?", meta["description"])
+        # 15 Dec analysis: comment-inviting question is intentional
+        self.assertIn("What would YOU do here?", meta["description"])
 
     def test_tags_are_empty_like_the_reference(self):
         # The reference Short has NO tags; neither does the copy.
