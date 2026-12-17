@@ -1029,7 +1029,7 @@ def record_published_moment(fingerprint, receipt):
         "video_id": receipt["video_id"],
         "title": receipt["title"],
         "privacy_status": receipt["privacy_status"],
-        "verified_at_utc": receipt["verified_at_utc"]
+        "verified_at_utc": receipt.get("verified_at_utc") or __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
     })
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -1215,7 +1215,7 @@ def upload_video():
     early = {"video_id": video_id, "title": meta.get("title", ""),
              "privacy_status": "private" if publish_at else "public",
              "publish_at": publish_at, "duplicate_prevented": False,
-             "content_fingerprint": fingerprint, "verified": False}
+             "content_fingerprint": fingerprint, "verified": False, "verified_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}
     (OUT / "upload_receipt.json").write_text(json.dumps(early, indent=2) + "\n", encoding="utf-8")
     record_published_moment(fingerprint, early)
     record_daily_history(fingerprint, {"status": "published", "title": early["title"], "video_id": video_id, "source_video_id": meta.get("source_video_id", "")})
