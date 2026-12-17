@@ -798,6 +798,20 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
     bright_ok, _luma, bright_reason = _cb(OUT / "pixelvice_short.mp4")
     print(f"Brightness gate: {bright_reason}", flush=True)
     if not bright_ok:
+        # 17 Dec: dark footage gets one auto-brighten pass before the
+        # candidate is thrown away (skill: hold OR brighten).
+        print("Auto-brightening dark render and rechecking...", flush=True)
+        _tmp = OUT / "pixelvice_short.bright.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(OUT / "pixelvice_short.mp4"),
+             "-vf", "eq=brightness=0.09:gamma=1.4:saturation=1.12",
+             "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+             "-c:a", "copy", str(_tmp)],
+            check=True, timeout=600, capture_output=True)
+        _tmp.replace(OUT / "pixelvice_short.mp4")
+        bright_ok, _luma, bright_reason = _cb(OUT / "pixelvice_short.mp4")
+        print(f"Brightness gate after brighten: {bright_reason}", flush=True)
+    if not bright_ok:
         raise RuntimeError(f"Preflight failed: {bright_reason}.")
     # Voice-clarity diagnostic (11 Dec): the presence band (2-4 kHz)
     # vs the low band (<300 Hz). A WARNING only, not a hard gate — the

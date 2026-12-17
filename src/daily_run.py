@@ -88,7 +88,7 @@ DOWNLOAD_DIR = fetch_top_video.DOWNLOAD_DIR
 # Moment window (ultra-max, 9 Dec 2026): 25-40s of contiguous footage, one
 # part shown once. The old 60s window forced a 15s clip to loop to 50s.
 CLIP_SECONDS = DEFAULT_MOMENT_SECONDS
-MAX_CANDIDATES = fetch_top_video.MAX_CANDIDATES
+MAX_CANDIDATES = 12  # 17 Dec retry: only 1 of 6 scanned had usable speech, then dark-rejected; scan deeper
 ANALYSIS_SECONDS = int(os.getenv("TOP_VIDEO_ANALYSIS_SECONDS", "1800"))
 AGREEMENT_REFERENCE = "TOP_VIDEO_NO_WRITTEN_PERMISSION_RECORDED"
 
