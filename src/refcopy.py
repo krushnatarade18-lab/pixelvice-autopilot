@@ -857,11 +857,19 @@ SERIES_START = "2026-12-17"  # episode 1
 
 
 def series_episode(today=None):
-    """Episode number = days since series start (deterministic, no state)."""
-    from datetime import date
+    """3/day from 18 Dec: ep1 = 17 Dec keeper; then 3 episodes/day in
+    slot order 06:30, 19:30, 22:30 IST (deterministic, no state)."""
+    import os
+    from datetime import date, datetime, timedelta, timezone
     start = date.fromisoformat(SERIES_START)
-    cur = today or date.today()
-    return max(1, (cur - start).days + 1)
+    cur = today or datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    days = (cur - start).days
+    if days <= 0:
+        return 1
+    slots = ("06:30", "19:30", "22:30")
+    slot = os.getenv("PUBLISH_SLOT_IST", "22:30").strip()
+    idx = slots.index(slot) if slot in slots else 2
+    return 2 + (days - 1) * 3 + idx
 
 
 def series_tag(today=None):

@@ -35,6 +35,24 @@ PUBLISH_MODE = os.getenv("PUBLISH_MODE", "private").lower()
 # publishes it at 22:00 IST. IST has no daylight saving, so a fixed +05:30
 # offset is exact.
 PUBLISH_HOUR_IST = 22
+# 3/day slots (Krishna 17 Dec): live 06:30, 19:30, 22:30 IST.
+PUBLISH_SLOTS_IST = ("06:30", "19:30", "22:30")
+def publish_slot_ist():
+    raw = os.getenv("PUBLISH_SLOT_IST", "22:30").strip()
+    try:
+        h, m = (int(x) for x in raw.split(":"))
+        assert 0 <= h <= 23 and 0 <= m <= 59
+    except Exception:
+        return (22, 30)
+    return (h, m)
+def slot_key(now=None):
+    """Idempotency key: IST publish date + slot, e.g. 2026-12-18T06:30."""
+    h, m = publish_slot_ist()
+    now_ist = (now or datetime.now(timezone.utc)).astimezone(IST)
+    target = now_ist.replace(hour=h, minute=m, second=0, microsecond=0)
+    if target <= now_ist:
+        target += timedelta(days=1)
+    return target.strftime("%Y-%m-%dT%H:%M")
 # PixelVice upload target (public channel ID). Used by the duplicate
 # check so it can resolve the uploads playlist by ID instead of
 # mine=True, which the upload-only OAuth scope cannot call.
@@ -49,7 +67,8 @@ def scheduled_publish_at(now=None):
     """
     now_utc = now or datetime.now(timezone.utc)
     now_ist = now_utc.astimezone(IST)
-    target_ist = now_ist.replace(hour=PUBLISH_HOUR_IST, minute=0, second=0, microsecond=0)
+    h, m = publish_slot_ist()
+    target_ist = now_ist.replace(hour=h, minute=m, second=0, microsecond=0)
     if target_ist <= now_ist:
         target_ist = target_ist + timedelta(days=1)
     return target_ist.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

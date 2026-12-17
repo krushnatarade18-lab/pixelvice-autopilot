@@ -2,6 +2,11 @@ name: Pixelvice Daily Short
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_slot_ist:
+        description: "Live slot IST HH:MM (06:30, 19:30, 22:30)"
+        required: false
+        default: "22:30"
   push:
     paths:
       - "src/download_latest_live_scan.py"
@@ -29,7 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      PUBLISH_MODE: 'scheduled'  # Owner-directed 2026-12-08: upload in the 10:00 IST run, YouTube publishes it at 22:00 IST. QC-gated, no approval step.
+      PUBLISH_MODE: 'scheduled'
+      PUBLISH_SLOT_IST: ${{ inputs.publish_slot_ist || '22:30' }}  # Owner-directed 2026-12-08: upload in the 10:00 IST run, YouTube publishes it at 22:00 IST. QC-gated, no approval step.
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
@@ -174,6 +180,7 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add state/published_moments.json
             if [ -f state/daily_history.json ]; then git add state/daily_history.json; fi
+            if [ -f state/slot_uploads.json ]; then git add state/slot_uploads.json; fi
             if ! git diff --cached --quiet; then
               git commit -m "Record verified Pixelvice upload fingerprint"
               for i in 1 2 3; do git pull --rebase && git push && break || sleep 5; done

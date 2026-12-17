@@ -678,6 +678,23 @@ def run_main_path(audio_override=None):
         from src.preflight import run_preflight
     except ImportError:
         from preflight import run_preflight
+    # Idempotency per slot (17 Dec duplicate-upload bug): one upload
+    # per publish slot, ever. State committed back by the workflow.
+    try:
+        from src import pipeline as _pl
+    except ImportError:
+        import pipeline as _pl
+    _slot = _pl.slot_key()
+    _state_path = Path(__file__).resolve().parents[1] / "state" / "slot_uploads.json"
+    _slots = {}
+    if _state_path.exists():
+        try:
+            _slots = json.loads(_state_path.read_text())
+        except Exception:
+            _slots = {}
+    if _slot in _slots:
+        print(f"Slot {_slot} already uploaded: {_slots[_slot]}; skipping.")
+        return {"video_id": _slots[_slot], "slot": _slot, "duplicate_guard": True}
     ok, problems = run_preflight(DOWNLOAD_DIR)
     if not ok:
         print(f"Preflight problems (continuing, self-healing): {problems}")
@@ -721,6 +738,9 @@ def run_main_path(audio_override=None):
                   f"{type(exc).__name__}: {exc}; trying next.", flush=True)
             receipt = None
         if receipt:
+            _slots[_slot] = receipt["video_id"]
+            _state_path.parent.mkdir(exist_ok=True)
+            _state_path.write_text(json.dumps(_slots, indent=2, sort_keys=True))
             return receipt
     print("All tournament candidates failed QC/upload.")
     return None
