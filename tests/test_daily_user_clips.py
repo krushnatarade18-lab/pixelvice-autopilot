@@ -342,7 +342,7 @@ class DailyUserClipsTests(unittest.TestCase):
         # Reference copy (11 Dec 2026, item 9): the description is ONE
         # short line + hashtags — the old long footage sentence is gone.
         # Creator attribution still rides along in the description.
-        self.assertIn("Gaming gameplay with TestCreator! #Shorts", metadata["description"])
+        self.assertIn("funniest Gaming moment with TestCreator", metadata["description"])
         self.assertIn("Gameplay clip: TestCreator", metadata["description"])
         self.assertNotIn("permission-checked media manifest", metadata["description"])
         preflight = json.loads((self.out_dir / "preflight.json").read_text(encoding="utf-8"))

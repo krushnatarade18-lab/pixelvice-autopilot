@@ -532,8 +532,9 @@ def brand_filters(duration, width, height):
     """Series identity + subscribe CTA (16 Dec 2026 subscriber research).
 
     Viewers do not subscribe to a video with no author. Two small pills,
-    inside the reference look: series name top-left for the first 2s
-    (identity), and a specific tomorrow-promise CTA in the last 2.5s
+    inside the reference look: series name top-left at 2-4s (identity) — moved off the
+    first 2s on 17 Dec: lkPQ_Hgraa0 held only 48%, and the pill
+    competed with the hook in the swipe-decision window, and a specific tomorrow-promise CTA in the last 2.5s
     (the moment the subscribe decision happens). Never covers centre
     big words or captions.
     """
@@ -546,7 +547,7 @@ def brand_filters(duration, width, height):
     top = ("drawtext=fontfile={f}:text='PIXELVICE  •  GTA 6 DAILY':"
            "fontsize={s}:fontcolor=white:borderw=3:bordercolor=black:"
            "box=1:boxcolor=black@0.55:boxborderw=12:x=36:y={y}:"
-           "enable='between(t,0,2.0)'").format(f=font, s=small, y=int(height*0.035))
+           "enable='between(t,2.0,4.0)'").format(f=font, s=small, y=int(height*0.035))
     bottom = ("drawtext=fontfile={f}:text='SUBSCRIBE FOR TOMORROW\u2019S GTA 6 MOMENT':"
               "fontsize={s}:fontcolor=white:borderw=3:bordercolor=black:"
               "box=1:boxcolor=red@0.85:boxborderw=14:x=(w-text_w)/2:y={y}:"

@@ -28,7 +28,7 @@ class SeriesIdentity(unittest.TestCase):
     def test_brand_filters_windows(self):
         f = shorts_edit.brand_filters(30, 1080, 1920)
         self.assertIn("PIXELVICE", f); self.assertIn("SUBSCRIBE FOR TOMORROW", f)
-        self.assertIn("between(t,0,2.0)", f); self.assertIn("27.500,30.000", f)
+        self.assertIn("between(t,2.0,4.0)", f); self.assertIn("27.500,30.000", f)
         self.assertEqual(shorts_edit.brand_filters(4, 1080, 1920), "")
 if __name__ == "__main__":
     unittest.main()
