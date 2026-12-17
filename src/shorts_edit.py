@@ -819,7 +819,7 @@ def apply_loudness_target(path, target_i=-14.0, timeout=FFMPEG_MEASURE_TIMEOUT):
     try:
         _run(["ffmpeg", "-y", "-i", str(path),
               "-map", "0:v", "-map", "0:a",
-              "-af", f"acompressor=threshold=-14dB:ratio=4:attack=5:release=120,volume={gain:.2f}dB,alimiter=limit=0.84:level=false",
+              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.70:level=false",
               "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
               "-ar", "48000", "-ac", "2", str(tmp)],
              timeout=timeout, label="loudness target")
@@ -847,13 +847,19 @@ def apply_loudness_target_once(path, target_i, input_i, timeout):
     tmp = path.with_suffix(".loud2.mp4")
     try:
         _run(["ffmpeg", "-y", "-i", str(path), "-map", "0:v", "-map", "0:a",
-              "-af", f"acompressor=threshold=-14dB:ratio=4:attack=5:release=120,volume={gain:.2f}dB,alimiter=limit=0.84:level=false",
+              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.70:level=false",
               "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
               "-ar", "48000", "-ac", "2", str(tmp)],
              timeout=timeout, label="loudness target pass 2")
     except (RuntimeError, subprocess.CalledProcessError):
         return round(input_i, 2)
     tmp.replace(path)
+    again = measure_loudnorm(path, target_i=target_i)
+    if again is not None:
+        try:
+            return round(float(again["input_i"]), 2)
+        except (TypeError, ValueError):
+            pass
     return round(input_i + gain, 2)
 
 

@@ -672,7 +672,7 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
     if target_resolution is None:
         target_resolution = (1080, 1920)
     if target_duration_seconds is not None:
-        expected_duration_range = (25.0, 180.0)
+        expected_duration_range = (15.0, 180.0)  # 17 Dec: best tournament moment was 15s; 25s floor wasted it
     else:
         expected_duration_range = (44.0, 181.0)
     attribution_lines = []

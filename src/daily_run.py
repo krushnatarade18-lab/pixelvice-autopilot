@@ -701,7 +701,7 @@ def run_main_path(audio_override=None):
         return None
     entries = []
     for candidate in gated[:MAX_CANDIDATES]:
-        if len(entries) >= 3:
+        if len(entries) >= 5:  # 17 Dec: 3 candidates all failed QC, day lost; deeper bench
             break
         entry = _prepare_entry(candidate)
         if entry:
