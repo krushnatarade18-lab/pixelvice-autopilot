@@ -1,3 +1,4 @@
+import os
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
@@ -6,6 +7,12 @@ from src import pipeline
 
 
 class ScheduledPublishAtTests(unittest.TestCase):
+    def setUp(self):
+        # Workflow job env carries the live slot (06:30/19:30/22:30);
+        # these tests assert the 22:30 default slot explicitly.
+        patcher = patch.dict(os.environ, {"PUBLISH_SLOT_IST": "22:30"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
     def test_morning_run_schedules_same_day_2200_ist(self):
         # 10:00 IST = 04:30 UTC.
         now = datetime(2026, 12, 9, 4, 30, tzinfo=timezone.utc)

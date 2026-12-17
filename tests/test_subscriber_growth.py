@@ -1,4 +1,5 @@
-import sys, unittest
+import os, sys, unittest
+from unittest.mock import patch
 from datetime import date
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -7,8 +8,14 @@ TOPIC = {"creator_name": "TheBurntPeanut", "gta_relevant": True,
          "ai_title": "He screamed in GTA 6"}
 class SeriesIdentity(unittest.TestCase):
     def test_episode_counts_from_start(self):
+        # Pin slot: workflow env may carry 06:30/19:30.
+        with patch.dict(os.environ, {"PUBLISH_SLOT_IST": "22:30"}):
+            self._episode_counts()
+    def _episode_counts(self):
         self.assertEqual(refcopy.series_episode(date(2026,12,17)), 1)
-        self.assertEqual(refcopy.series_episode(date(2026,12,27)), 11)
+        # 3/day from 18 Dec: 18 Dec = #2/#3/#4 by slot; default slot
+        # 22:30 on 27 Dec = 2 + 9*3 + 2 = 31.
+        self.assertEqual(refcopy.series_episode(date(2026,12,27)), 31)
     def test_description_carries_series_promise(self):
         d = refcopy.build_reference_description(TOPIC)
         self.assertIn("GTA 6 Daily Moment #", d)

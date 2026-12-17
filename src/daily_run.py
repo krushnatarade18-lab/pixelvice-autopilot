@@ -685,7 +685,11 @@ def run_main_path(audio_override=None):
     except ImportError:
         import pipeline as _pl
     _slot = _pl.slot_key()
-    _state_path = Path(__file__).resolve().parents[1] / "state" / "slot_uploads.json"
+    # Env override so tests never write the real slot record (17 Dec
+    # preflight: workflow fast-gate tests wrote a fake "up1" entry for
+    # the live slot, which would have made the real run skip upload).
+    _state_path = Path(os.getenv("PIXELVICE_SLOT_STATE") or
+                       Path(__file__).resolve().parents[1] / "state" / "slot_uploads.json")
     _slots = {}
     if _state_path.exists():
         try:

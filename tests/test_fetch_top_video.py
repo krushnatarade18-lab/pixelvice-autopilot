@@ -272,6 +272,7 @@ class DailyRunTests(unittest.TestCase):
             patch.object(daily_run, "CREATORS", self.creators),
             patch.object(daily_history, "ROOT", self.root),
             patch.object(pipeline, "OUT", self.out_dir),
+            patch.dict(os.environ, {"PIXELVICE_SLOT_STATE": str(self.root / "slot_uploads.json")}),
         ]
         for p in self._patches:
             p.start()
