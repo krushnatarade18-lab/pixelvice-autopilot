@@ -819,7 +819,7 @@ def apply_loudness_target(path, target_i=-14.0, timeout=FFMPEG_MEASURE_TIMEOUT):
     try:
         _run(["ffmpeg", "-y", "-i", str(path),
               "-map", "0:v", "-map", "0:a",
-              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.70:level=false",
+              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.60:level=false",
               "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
               "-ar", "48000", "-ac", "2", str(tmp)],
              timeout=timeout, label="loudness target")
@@ -847,7 +847,7 @@ def apply_loudness_target_once(path, target_i, input_i, timeout):
     tmp = path.with_suffix(".loud2.mp4")
     try:
         _run(["ffmpeg", "-y", "-i", str(path), "-map", "0:v", "-map", "0:a",
-              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.70:level=false",
+              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.60:level=false",
               "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
               "-ar", "48000", "-ac", "2", str(tmp)],
              timeout=timeout, label="loudness target pass 2")
@@ -945,7 +945,7 @@ def caption_pass_command(assembled_video, headline_paths, chain, out_label,
         "-filter_complex", chain,
         "-map", f"[{out_label}]", "-map", "0:a",
         "-t", f"{float(duration):.3f}",
-        "-r", str(FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+        "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
         "-c:a", "copy", str(captioned_video)])
 
 
@@ -1282,7 +1282,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                 "-filter_complex",
                 video_filter + audio_filter.rstrip(";"),
                 "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS), "-t", f"{scene_duration:.3f}",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
                 "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
             ]
         else:
@@ -1295,7 +1295,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                 f"{premium_grade_filters()},setsar=1,format=yuv420p[v];"
                 f"[1:a]atrim=duration={scene_duration:.3f},asetpts=PTS-STARTPTS[seg_audio]",
                 "-map", "[v]", "-map", "[seg_audio]", "-r", str(FPS),
-                "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
                 "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", str(segment)
             ]
         try:
@@ -1382,7 +1382,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
             "-filter_complex", ";".join(video_chain + audio_chain),
             "-map", f"[{video_label}]", "-map", f"[{audio_label}]",
             "-t", f"{assembled_seconds:.3f}",
-            "-r", str(FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+            "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
             "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
             str(assembled_video)], timeout=FFMPEG_ASSEMBLY_TIMEOUT, label="xfade assembly")
     else:
