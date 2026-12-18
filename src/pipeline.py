@@ -538,7 +538,7 @@ def build_seo_metadata(topic, footage_sentence=""):
             "pinned_comment": build_pinned_comment(topic)}
 
 
-def thumbnail_layout(hook, creator=""):
+def thumbnail_layout(hook, creator="", scale=1):
     """Text geometry for the 1080x1920 thumbnail — bounds guaranteed.
 
     18 Dec 2026 (xDG0vn3W-IQ): PIXELVICE and the creator name sat
@@ -549,16 +549,18 @@ def thumbnail_layout(hook, creator=""):
     resort), every line inside the side margins, hook block ends well
     above the GTA 6 badge.
     """
-    margin_x, max_w = 80, 1080 - 160
-    brand_size, brand_y = 64, 150
+    # scale=2 renders the 2160x3840 (vertical 4K) thumbnail with the
+    # same proven geometry, just doubled (Krishna, 18 Dec 2026).
+    margin_x, max_w = 80 * scale, (1080 - 160) * scale
+    brand_size, brand_y = 64 * scale, 150 * scale
     brand_font = get_font(brand_size, bold=True)
     brand_h = brand_font.getbbox("PIXELVICE")[3]
     creator = str(creator or "").strip().upper()
-    creator_size = 44
-    while creator_size > 24 and creator and \
+    creator_size = 44 * scale
+    while creator_size > 24 * scale and creator and \
             get_font(creator_size, bold=True).getlength(creator) > max_w:
-        creator_size -= 2
-    creator_y = brand_y + brand_h + 30  # clear gap under PIXELVICE
+        creator_size -= 2 * scale
+    creator_y = brand_y + brand_h + 30 * scale  # clear gap under PIXELVICE
 
     words = str(hook or "GTA 6").upper().split() or ["GTA", "6"]
 
@@ -581,8 +583,8 @@ def thumbnail_layout(hook, creator=""):
     # 68 px, which truncated the generic fallback hook ("A STANDOUT
     # GRAND THEFT AUTO VI MOMENT FROM …", Q6SAkM9ptO0, 18 Dec 2026);
     # 50 px still reads clearly on a 1080-wide thumbnail and fits it.
-    font_size, lines = 50, _wrap(50)
-    for size in range(110, 47, -6):
+    font_size, lines = 50 * scale, _wrap(50 * scale)
+    for size in range(150 * scale, 47 * scale, -6 * scale):
         candidate = _wrap(size)
         if len(candidate) <= 3 and all(
                 get_font(size, bold=True).getlength(l) <= max_w
@@ -596,12 +598,12 @@ def thumbnail_layout(hook, creator=""):
             lines[2] = lines[2].rsplit(" ", 1)[0] if " " in lines[2] else ""
         lines[2] = (lines[2] + " \u2026").strip()
     # A single very long word can still overflow: shrink until it fits.
-    while font_size > 28 and any(
+    while font_size > 28 * scale and any(
             get_font(font_size, bold=True).getlength(l) > max_w for l in lines):
-        font_size -= 2
+        font_size -= 2 * scale
     line_h = int(font_size * 1.18)
-    hook_y = 1180
-    badge_y = 1740
+    hook_y = 1180 * scale
+    badge_y = 1740 * scale
     return {
         "margin_x": margin_x, "max_text_width": max_w,
         "brand": {"text": "PIXELVICE", "x": margin_x, "y": brand_y,
@@ -611,7 +613,7 @@ def thumbnail_layout(hook, creator=""):
         "hook_lines": lines, "hook_size": font_size,
         "hook_y": hook_y, "line_height": line_h,
         "hook_bottom": hook_y + line_h * len(lines),
-        "badge": {"x": margin_x, "y": badge_y, "w": 330, "h": 70},
+        "badge": {"x": margin_x, "y": badge_y, "w": 330 * scale, "h": 70 * scale},
     }
 
 
@@ -636,8 +638,28 @@ def thumbnail_hook(topic):
     return hook
 
 
-def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
-    """1080x1920 thumbnail from the moment-peak frame + hook text.
+def short_thumbnail_hook(topic):
+    """Max-3-word huge thumbnail text (Krishna, 18 Dec 2026).
+
+    Gemini's designed text first (topic["thumbnail_text"]); otherwise
+    the strongest words of the AI title, stopwords dropped. Three
+    words at a huge size beat a full sentence nobody can read.
+    """
+    designed = str(topic.get("thumbnail_text") or "").strip().upper()
+    if designed:
+        return " ".join(designed.split()[:3])
+    hook = thumbnail_hook(topic).upper()
+    stop = {"THE", "A", "AN", "IN", "ON", "OF", "TO", "AND", "WITH",
+            "FROM", "MOMENT", "STANDOUT"}
+    words = [w.strip(".,") for w in hook.split()
+             if w.strip(".,") and w.strip(".,") not in stop]
+    if not words:
+        return "INSANE GTA 6"
+    return " ".join(words[:3])
+
+
+def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5, facecam_box=None):
+    """2160x3840 (vertical 4K) thumbnail: best frame + 3 huge words.
 
     Grabs one frame near the middle of the clip (the moment window is
     centred on its peak), darkens it, and overlays the hook in big white
@@ -660,57 +682,97 @@ def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
         duration = 30.0
     # Hook = the AI title (short, bold claim), never the long source
     # title (Krishna, 12 Dec 2026 — professional thumbnail).
-    hook = thumbnail_hook(topic)
+    hook = short_thumbnail_hook(topic)
     creator = str(topic.get("creator_name", "") or "").strip().upper()
     with tempfile.TemporaryDirectory() as td:
-        # Brightest expressive frame (15 Dec 2026: middle frame was a
-        # dark thermal shot, weak thumbnail). Sample 8 frames, score
-        # mean brightness + contrast, keep the best.
+        # Best expressive frame: sample 16 frames, score brightness +
+        # contrast + colour saturation + sharpness (edges), so the
+        # thumbnail frame is bright, colourful and crisp, not a dark
+        # or blurry mid-action smear.
         frame = None
+        frame_at = duration / 2
         best_score = -1.0
-        for i in range(8):
+        for i in range(16):
             cand = Path(td) / f"frame{i}.jpg"
-            at = duration * (0.08 + 0.84 * i / 7)
+            at = duration * (0.05 + 0.90 * i / 15)
+            # Score on a small frame (fast); the winner is re-grabbed
+            # at full source quality below.
             grab = subprocess.run(
                 ["ffmpeg", "-y", "-v", "error", "-ss", f"{at:.2f}",
-                 "-i", str(clip_path), "-frames:v", "1", str(cand)],
+                 "-i", str(clip_path), "-frames:v", "1",
+                 "-vf", "scale=360:-2", str(cand)],
                 capture_output=True, text=True, timeout=120)
             if grab.returncode or not cand.is_file():
                 continue
             try:
-                small = Image.open(cand).convert("L").resize((90, 160))
+                from PIL import ImageFilter as _IF
+                rgb = Image.open(cand).convert("RGB").resize((90, 160))
+                small = rgb.convert("L")
                 px = list(small.getdata())
                 mean = sum(px) / len(px)
                 var = sum((v - mean) ** 2 for v in px) / len(px)
-                score = mean + var ** 0.5
+                sat = list(rgb.convert("HSV").split()[1].getdata())
+                saturation = sum(sat) / len(sat)
+                edges = list(small.filter(_IF.FIND_EDGES).getdata())
+                sharpness = sum(edges) / len(edges)
+                # Penalise near-black and blown-white frames.
+                exposure = 1.0 - abs(mean - 120) / 160.0
+                score = (var ** 0.5 + 0.35 * saturation + 0.8 * sharpness) * max(0.2, exposure)
             except Exception:
                 continue
             if score > best_score:
-                best_score, frame = score, cand
+                best_score, frame, frame_at = score, cand, at
         if frame is None:
             return None
-        image = Image.open(frame).convert("RGB")
-        scale = max(1080 / image.width, 1920 / image.height)
+        full = Path(td) / "frame_full.jpg"
+        grab = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-ss", f"{frame_at:.2f}",
+             "-i", str(clip_path), "-frames:v", "1", "-q:v", "2", str(full)],
+            capture_output=True, text=True, timeout=120)
+        source_frame = Image.open(full if grab.returncode == 0 and full.is_file()
+                                  else frame).convert("RGB")
+        image = source_frame
+        scale = max(2160 / image.width, 3840 / image.height)
         resized = image.resize((int(image.width * scale) + 1,
                                 int(image.height * scale) + 1), Image.LANCZOS)
-        left = (resized.width - 1080) // 2
-        top = (resized.height - 1920) // 2
-        image = resized.crop((left, top, left + 1080, top + 1920))
+        left = (resized.width - 2160) // 2
+        top = (resized.height - 3840) // 2
+        image = resized.crop((left, top, left + 2160, top + 3840))
         # Professional pop: saturation + contrast + sharpness, like a
         # Canva thumbnail preset (free, Pillow only).
         from PIL import ImageEnhance, ImageFilter
-        image = ImageEnhance.Color(image).enhance(1.35)
-        image = ImageEnhance.Contrast(image).enhance(1.15)
+        image = ImageEnhance.Color(image).enhance(1.4)
+        image = ImageEnhance.Contrast(image).enhance(1.18)
         image = ImageEnhance.Brightness(image).enhance(1.05)
-        image = image.filter(ImageFilter.UnsharpMask(radius=2, percent=120))
+        image = image.filter(ImageFilter.UnsharpMask(radius=3, percent=140))
+        # Big face (Krishna, 18 Dec 2026): when a facecam box is known,
+        # the creator's real face fills the top of the thumbnail at a
+        # huge size - emotion is what stops the scroll. Real frame,
+        # never a generated face.
+        if facecam_box:
+            try:
+                fx, fy = int(facecam_box["x"]), int(facecam_box["y"])
+                fw, fh = int(facecam_box["w"]), int(facecam_box["h"])
+                face = source_frame.crop((fx, fy, fx + fw, fy + fh))
+                face_w = 2160
+                face_h = int(face.height * face_w / max(1, face.width))
+                face_h = min(face_h, 1900)
+                face = face.resize((face_w, face_h), Image.LANCZOS)
+                face = ImageEnhance.Color(face).enhance(1.25)
+                face = ImageEnhance.Contrast(face).enhance(1.12)
+                image.paste(face, (0, 0))
+                ImageDraw.Draw(image).rectangle(
+                    (0, face_h - 14, 2160, face_h), fill=(255, 190, 60))
+            except Exception:
+                pass
         overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
-        draw.rectangle((0, 1100, 1080, 1920), fill=(4, 10, 30, 185))
+        draw.rectangle((0, 2200, 2160, 3840), fill=(4, 10, 30, 185))
         image = Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
         draw = ImageDraw.Draw(image)
         gold = (255, 190, 60)
-        layout = thumbnail_layout(hook, creator)
-        draw.rectangle((80, 120, 80 + 260, 132), fill=gold)
+        layout = thumbnail_layout(hook, creator, scale=2)
+        draw.rectangle((160, 240, 160 + 520, 264), fill=gold)
         draw.text((layout["brand"]["x"], layout["brand"]["y"]), "PIXELVICE",
                   font=get_font(layout["brand"]["size"], bold=True),
                   fill=(255, 255, 255))
@@ -723,17 +785,22 @@ def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
         for line in layout["hook_lines"]:
             draw.text((layout["margin_x"], y), line,
                       font=get_font(layout["hook_size"], bold=True),
-                      fill=(255, 255, 255),
-                      stroke_width=3, stroke_fill=(0, 0, 0))
+                      fill=(255, 235, 60),
+                      stroke_width=10, stroke_fill=(0, 0, 0))
             y += layout["line_height"]
         badge = layout["badge"]
         draw.rounded_rectangle((badge["x"], badge["y"],
                                 badge["x"] + badge["w"], badge["y"] + badge["h"]),
-                               radius=18, fill=gold)
-        draw.text((badge["x"] + 25, badge["y"] + 15), "GTA 6",
-                  font=get_font(52, bold=True), fill=(10, 10, 30))
+                               radius=36, fill=gold)
+        draw.text((badge["x"] + 50, badge["y"] + 30), "GTA 6",
+                  font=get_font(104, bold=True), fill=(10, 10, 30))
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-        image.save(output_path, "JPEG", quality=92)
+        # YouTube rejects thumbnails over 2 MB: step quality down
+        # until the 2160x3840 file fits, keeping the resolution.
+        for quality in (92, 88, 84, 80, 74, 68, 60):
+            image.save(output_path, "JPEG", quality=quality)
+            if Path(output_path).stat().st_size <= 1_950_000:
+                break
     return Path(output_path)
 
 
@@ -980,7 +1047,8 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
     if gameplay_clips:
         try:
             thumbnail_path = make_thumbnail(topic, gameplay_clips[0]["path"],
-                                            OUT / "thumbnail.jpg")
+                                            OUT / "thumbnail.jpg",
+                                            facecam_box=facecam_box)
         except Exception as exc:  # Thumbnail is a bonus, never a blocker.
             print(f"Thumbnail generation failed ({exc}); continuing without one.")
     (OUT / "metadata.json").write_text(json.dumps({
@@ -1325,13 +1393,32 @@ def upload_video():
     # Confirm the video exists and its configured privacy state matches
     # when YouTube lets us read it back; the insert receipt is proof of
     # upload, so an unavailable read-back must not fail a good upload.
+    # Custom thumbnail (Krishna, 18 Dec 2026): it was generated but
+    # never uploaded. Set it now; fail-soft - a scope/quota refusal
+    # must never fail an upload that already succeeded.
+    thumbnail_set = False
+    thumb_file = OUT / "thumbnail.jpg"
+    if thumb_file.is_file() and thumb_file.stat().st_size > 0:
+        try:
+            youtube.thumbnails().set(
+                videoId=video_id,
+                media_body=MediaFileUpload(str(thumb_file),
+                                           mimetype="image/jpeg")).execute()
+            thumbnail_set = True
+            print(f"Custom thumbnail set on {video_id} "
+                  f"({thumb_file.stat().st_size // 1024} KB).")
+        except Exception as exc:
+            print(f"Thumbnail set failed for {video_id} "
+                  f"({type(exc).__name__}: {exc}); video keeps the "
+                  "auto thumbnail.")
     receipt, verified = verify_upload_or_accept(video_id, youtube, read_client)
     receipt.update({
         "duplicate_prevented": False,
         "content_fingerprint": fingerprint,
         "verified_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
         "render_file": "pixelvice_short.mp4",
-        "render_bytes": video_path.stat().st_size
+        "render_bytes": video_path.stat().st_size,
+        "thumbnail_set": thumbnail_set
     })
     (OUT / "upload_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     record_published_moment(fingerprint, receipt)

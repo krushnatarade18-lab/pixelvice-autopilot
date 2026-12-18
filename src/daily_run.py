@@ -224,14 +224,44 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_scor
               "for a moment window.")
         return None
     window_end = min(total, float(analysis_seconds))
-    entry = {"_path": video_path, "_start": 0.0, "_end": window_end}
-    print(f"Detecting best moment in first {window_end:.0f}s "
-          f"(audio analysis + transcription)...", flush=True)
-    windows = analyze_clip(entry)
-    transcript = transcribe_media(video_path, 0.0, window_end)
-    print(f"Transcription done: {len(transcript)} segments.", flush=True)
-    ranked = rank_review_windows(windows, transcript, top_n=8,
-                                 source_score=source_score)
+    if total > window_end:
+        # Next-level local scan (Krishna, 18 Dec 2026): a 20-30 min
+        # video / live stream's best moment is often past minute 30.
+        # Audio-energy prescan is cheap, so scan up to 2 hours, then
+        # transcribe ONLY the loudest separated peaks (+-1 min each)
+        # instead of hours of speech. Gemini is still the primary.
+        scan_end = min(total, 7200.0)
+        print(f"Local prescan: audio energy over {scan_end:.0f}s, "
+              "transcribing only the loudest peaks...", flush=True)
+        windows = analyze_clip({"_path": video_path, "_start": 0.0,
+                                "_end": scan_end})
+        peaks = []
+        for row in sorted(windows, key=lambda r: r["audio_energy_dbfs"],
+                          reverse=True):
+            centre = (row["start_seconds"] + row["end_seconds"]) / 2
+            if any(abs(centre - c) < 90 for c, _ in peaks):
+                continue
+            peaks.append((centre, row))
+            if len(peaks) >= 8:
+                break
+        transcript = []
+        for centre, _row in sorted(peaks):
+            seg_start = max(0.0, centre - 35)
+            transcript.extend(transcribe_media(
+                video_path, seg_start, min(80.0, total - seg_start)))
+        print(f"Peak transcription done: {len(transcript)} segments "
+              f"around {len(peaks)} peaks.", flush=True)
+        ranked = rank_review_windows(windows, transcript, top_n=8,
+                                     source_score=source_score)
+    else:
+        entry = {"_path": video_path, "_start": 0.0, "_end": window_end}
+        print(f"Detecting best moment in first {window_end:.0f}s "
+              f"(audio analysis + transcription)...", flush=True)
+        windows = analyze_clip(entry)
+        transcript = transcribe_media(video_path, 0.0, window_end)
+        print(f"Transcription done: {len(transcript)} segments.", flush=True)
+        ranked = rank_review_windows(windows, transcript, top_n=8,
+                                     source_score=source_score)
     if not ranked:
         return None
     for top in ranked:
@@ -333,70 +363,81 @@ def detect_top_moment(video_path, analysis_seconds=ANALYSIS_SECONDS, source_scor
     return None
 
 
-def gemini_top_moment(video_id, video_path):
-    """Gemini-watched funny moment as a detect_top_moment-shaped dict.
+def gemini_top_moment(video_id, video_path, heatmap=None):
+    """Best Gemini-watched moment, trying candidates best-first.
 
-    Krishna, 12 Dec 2026: a real AI that watches the video picks the
-    funny part; the local energy/transcript detector is the fallback.
-    Returns None when Gemini is unavailable or unsure — never blocks.
+    Next-level (Krishna, 18 Dec 2026): Gemini scans the whole video
+    in 30-minute windows (up to 2 hours of a live stream) and returns
+    the top moments; each is checked here (usable speech, hook lands
+    early) in score order, with YouTube's most-replayed heatmap as a
+    bonus, so one bad pick no longer wastes the whole video. Returns
+    None when Gemini is unavailable or every candidate fails - the
+    local detector is the fallback, never a blocker.
     """
     try:
-        from src.gemini_moment import detect_gemini_moment
-    except ImportError:
-        from gemini_moment import detect_gemini_moment
-    total = _duration(video_path)
-    found = detect_gemini_moment(video_id, total_seconds=total)
-    if not found:
-        return None
-    start, end = found["clip_start_seconds"], found["clip_end_seconds"]
-    segments = transcribe_media(video_path, start, end - start)
-    usable, reason = transcript_is_usable(segments)
-    if not usable:
-        print(f"Gemini moment rejected: transcript {reason}; "
-              "using the local detector.")
-        return None
-    # Hook-late gate (run #57): trim a >10 s-late first strong word to
-    # land early; if trimming would leave too little clip, reject and
-    # let the local detector (with its own gate) decide.
-    try:
+        from src.gemini_moment import detect_gemini_moments
         from src.refcopy import (first_strong_word_offset,
-                                 trim_clip_start_for_hook, HOOK_LATE_SECONDS)
+                                 trim_clip_start_for_hook,
+                                 HOOK_LATE_SECONDS, most_replayed_boost)
     except ImportError:
+        from gemini_moment import detect_gemini_moments
         from refcopy import (first_strong_word_offset,
-                             trim_clip_start_for_hook, HOOK_LATE_SECONDS)
-    hook_offset = first_strong_word_offset(segments, clip_start=start)
-    if hook_offset is not None and hook_offset > HOOK_LATE_SECONDS:
-        trimmed_start, was_trimmed = trim_clip_start_for_hook(
-            start, end, segments)
-        if not was_trimmed:
-            print(f"Gemini moment rejected: hook late (first strong word "
-                  f"{hook_offset:.1f}s in, cannot trim); "
-                  "using the local detector.")
-            return None
-        print(f"Hook late: trimmed Gemini clip start {start:.0f}s -> "
-              f"{trimmed_start:.0f}s.")
-        start = trimmed_start
-        segments = [seg for seg in segments
-                    if float(seg.get("end", 0)) >= start]
-    return {
-        "clip_start_seconds": start,
-        "clip_end_seconds": end,
-        "total_seconds": round(total, 2),
-        "transcript_usable": usable,
-        "transcript_reject_reason": "",
-        "transcript_status": reason,
-        "transcript_excerpt": " ".join(
-            str(seg.get("text", "")).strip() for seg in segments)[:500],
-        "funny_moment_confirmed": True,
-        "moment_power_score": found["score"],
-        "moment_signals": {"gemini_reason": found["reason"],
-                           "gemini_hook": found["hook"]},
-        "moment_reject_reason": "",
-        "reaction_cues": ["gemini watched the video and picked this moment"],
-        "ai_highlight_score": found["score"],
-        "source_height": _probe_height(video_path),
-    }
-
+                             trim_clip_start_for_hook,
+                             HOOK_LATE_SECONDS, most_replayed_boost)
+    total = _duration(video_path)
+    candidates = detect_gemini_moments(video_id, total_seconds=total)
+    if not candidates:
+        return None
+    if heatmap:
+        for cand in candidates:
+            cand["score"] = round(cand["score"] + most_replayed_boost(
+                heatmap, cand["clip_start_seconds"],
+                cand["clip_end_seconds"]), 2)
+        candidates.sort(key=lambda c: c["score"], reverse=True)
+    for found in candidates:
+        start, end = found["clip_start_seconds"], found["clip_end_seconds"]
+        segments = transcribe_media(video_path, start, end - start)
+        usable, reason = transcript_is_usable(segments)
+        if not usable:
+            print(f"Gemini moment {start:.0f}s rejected: transcript "
+                  f"{reason}; trying the next Gemini candidate.")
+            continue
+        hook_offset = first_strong_word_offset(segments, clip_start=start)
+        if hook_offset is not None and hook_offset > HOOK_LATE_SECONDS:
+            trimmed_start, was_trimmed = trim_clip_start_for_hook(
+                start, end, segments)
+            if not was_trimmed:
+                print(f"Gemini moment {start:.0f}s rejected: hook late "
+                      f"({hook_offset:.1f}s in, cannot trim); next candidate.")
+                continue
+            print(f"Hook late: trimmed Gemini clip start {start:.0f}s -> "
+                  f"{trimmed_start:.0f}s.")
+            start = trimmed_start
+            segments = [seg for seg in segments
+                        if float(seg.get("end", 0)) >= start]
+        return {
+            "clip_start_seconds": start,
+            "clip_end_seconds": end,
+            "total_seconds": round(total, 2),
+            "transcript_usable": usable,
+            "transcript_reject_reason": "",
+            "transcript_status": reason,
+            "transcript_excerpt": " ".join(
+                str(seg.get("text", "")).strip() for seg in segments)[:500],
+            "funny_moment_confirmed": True,
+            "moment_power_score": found["score"],
+            "moment_signals": {"gemini_reason": found["reason"],
+                               "gemini_hook": found["hook"],
+                               "gemini_score": found["score"],
+                               "gemini_hook_score": found.get("hook_score"),
+                               "gemini_payoff_score": found.get("payoff_score")},
+            "moment_reject_reason": "",
+            "reaction_cues": ["gemini watched the video and picked this moment"],
+            "ai_highlight_score": found["score"],
+            "source_height": _probe_height(video_path),
+        }
+    print("All Gemini candidates rejected; using the local detector.")
+    return None
 
 def _probe_height(path):
     """Video height via ffprobe, or None when it cannot be probed."""
@@ -511,7 +552,23 @@ def build_topic(candidate, moment, fingerprint, game):
             signals.get("gemini_reason", "") or what_happened,
             signals.get("gemini_hook", ""), excerpt)
         ai_title_source = "gemini" if ai_title else ""
+    # Gemini-designed thumbnail text (Krishna, 18 Dec 2026): max 3
+    # huge words. Fail-soft: pipeline derives 3 words from the title.
+    thumbnail_design = None
+    try:
+        from src.gemini_moment import gemini_thumbnail_hook
+    except ImportError:
+        from gemini_moment import gemini_thumbnail_hook
+    try:
+        thumbnail_design = gemini_thumbnail_hook(
+            creator, game,
+            signals.get("gemini_reason", "") or what_happened,
+            signals.get("gemini_hook", ""), ai_title or "")
+    except Exception:
+        thumbnail_design = None
     return {
+        "thumbnail_text": (thumbnail_design or {}).get("text", ""),
+        "thumbnail_emotion": (thumbnail_design or {}).get("emotion", ""),
         # Run #57: the AI title is the upload title (build_seo_metadata
         # / build_reference_title read ai_title first); groq_title kept
         # for older readers, gemini_title records the actual source.
@@ -571,7 +628,7 @@ def _prepare_entry(candidate):
     moment = None
     clip_path = None
     try:
-        moment = gemini_top_moment(video_id, video_path)
+        moment = gemini_top_moment(video_id, video_path, heatmap=heatmap)
         if moment is None:
             moment = detect_top_moment(
                 video_path,

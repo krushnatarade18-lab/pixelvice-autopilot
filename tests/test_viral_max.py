@@ -116,7 +116,7 @@ class ThumbnailTests(unittest.TestCase):
             check=True, capture_output=True)
         return path
 
-    def test_thumbnail_is_1080x1920_jpeg(self):
+    def test_thumbnail_is_2160x3840_jpeg(self):
         with tempfile.TemporaryDirectory() as td:
             clip = self._clip(Path(td) / "clip.mp4")
             out = Path(td) / "thumb.jpg"
@@ -128,7 +128,7 @@ class ThumbnailTests(unittest.TestCase):
             self.assertTrue(out.is_file())
             from PIL import Image
             image = Image.open(out)
-            self.assertEqual(image.size, (1080, 1920))
+            self.assertEqual(image.size, (2160, 3840))
 
     def test_hook_text_never_runs_off_the_frame(self):
         # Regression (9 Dec 2026 e2e): the hook was wrapped by character
