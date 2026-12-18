@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import random
 import re
 import struct
@@ -1459,9 +1460,33 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
         word_timings or [], topic.get("title", ""),
         " ".join(word.get("word", "") for word in (word_timings or [])))
     big_filters = big_word_filters(emphasis, width, height) if emphasis else ""
-    caption_filters = word_caption_filters(
-        word_timings, width, height,
-        facecam_zone_h=(facecam_zone_h if two_part else 0)) if word_timings else ""
+    # MrBeast caption layer (18 Dec 2026, Krishna approved): 2-4 bold
+    # words, spoken word yellow + pop, thick outline, safe area, burned
+    # from an ASS file timed to the Whisper words. Replaces the small
+    # top word captions; PIXELVICE_CAPTION_STYLE=legacy restores those,
+    # and any ASS failure falls back to them so a caption bug can never
+    # kill the slot.
+    caption_filters = ""
+    if word_timings:
+        if os.environ.get("PIXELVICE_CAPTION_STYLE", "").lower() != "legacy":
+            try:
+                try:
+                    from .mrbeast_captions import ass_filter, write_ass
+                except ImportError:
+                    from mrbeast_captions import ass_filter, write_ass
+                ass_path = write_ass(
+                    Path(temp_root) / "mrbeast_captions.ass",
+                    word_timings, width, height,
+                    facecam_zone_h=(facecam_zone_h if two_part else 0))
+                if ass_path is not None:
+                    caption_filters = ass_filter(ass_path)
+            except Exception as exc:  # never lose the slot over captions
+                print(f"MrBeast captions failed ({exc}); legacy captions.",
+                      flush=True)
+        if not caption_filters:
+            caption_filters = word_caption_filters(
+                word_timings, width, height,
+                facecam_zone_h=(facecam_zone_h if two_part else 0))
     brand = brand_filters(duration, width, height)
     layers = [f for f in (big_filters, caption_filters, brand) if f]
     if layers:
