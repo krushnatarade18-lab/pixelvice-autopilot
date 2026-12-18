@@ -538,6 +538,81 @@ def build_seo_metadata(topic, footage_sentence=""):
             "pinned_comment": build_pinned_comment(topic)}
 
 
+def thumbnail_layout(hook, creator=""):
+    """Text geometry for the 1080x1920 thumbnail — bounds guaranteed.
+
+    18 Dec 2026 (xDG0vn3W-IQ): PIXELVICE and the creator name sat
+    almost on top of each other and a long creator name / 4-line hook
+    could run into the badge or off the frame. Rules here: brand and
+    creator separated by a clear gap, creator shrunk to fit, hook at
+    most 3 lines (font shrinks first, words dropped only as a last
+    resort), every line inside the side margins, hook block ends well
+    above the GTA 6 badge.
+    """
+    margin_x, max_w = 80, 1080 - 160
+    brand_size, brand_y = 64, 150
+    brand_font = get_font(brand_size, bold=True)
+    brand_h = brand_font.getbbox("PIXELVICE")[3]
+    creator = str(creator or "").strip().upper()
+    creator_size = 44
+    while creator_size > 24 and creator and \
+            get_font(creator_size, bold=True).getlength(creator) > max_w:
+        creator_size -= 2
+    creator_y = brand_y + brand_h + 30  # clear gap under PIXELVICE
+
+    words = str(hook or "GTA 6").upper().split() or ["GTA", "6"]
+
+    def _wrap(size):
+        font = get_font(size, bold=True)
+        lines, current = [], ""
+        for word in words:
+            trial = f"{current} {word}".strip()
+            if font.getlength(trial) <= max_w:
+                current = trial
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        return lines
+
+    # Shrink to fit 3 lines, but not below 68 px — past that, dropping
+    # words keeps the thumbnail readable instead of shrinking to mush.
+    font_size, lines = 68, _wrap(68)
+    for size in range(110, 63, -6):
+        candidate = _wrap(size)
+        if len(candidate) <= 3 and all(
+                get_font(size, bold=True).getlength(l) <= max_w
+                for l in candidate):
+            font_size, lines = size, candidate
+            break
+    if len(lines) > 3:  # last resort: keep 3 lines, mark the cut
+        lines = lines[:3]
+        font = get_font(font_size, bold=True)
+        while lines[2] and font.getlength(lines[2] + " \u2026") > max_w:
+            lines[2] = lines[2].rsplit(" ", 1)[0] if " " in lines[2] else ""
+        lines[2] = (lines[2] + " \u2026").strip()
+    # A single very long word can still overflow: shrink until it fits.
+    while font_size > 28 and any(
+            get_font(font_size, bold=True).getlength(l) > max_w for l in lines):
+        font_size -= 2
+    line_h = int(font_size * 1.18)
+    hook_y = 1180
+    badge_y = 1740
+    return {
+        "margin_x": margin_x, "max_text_width": max_w,
+        "brand": {"text": "PIXELVICE", "x": margin_x, "y": brand_y,
+                  "size": brand_size, "bottom": brand_y + brand_h},
+        "creator": {"text": creator, "x": margin_x, "y": creator_y,
+                    "size": creator_size},
+        "hook_lines": lines, "hook_size": font_size,
+        "hook_y": hook_y, "line_height": line_h,
+        "hook_bottom": hook_y + line_h * len(lines),
+        "badge": {"x": margin_x, "y": badge_y, "w": 330, "h": 70},
+    }
+
+
 def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
     """1080x1920 thumbnail from the moment-peak frame + hook text.
 
@@ -614,44 +689,29 @@ def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
         image = Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
         draw = ImageDraw.Draw(image)
         gold = (255, 190, 60)
+        layout = thumbnail_layout(hook, creator)
         draw.rectangle((80, 120, 80 + 260, 132), fill=gold)
-        draw.text((80, 150), "PIXELVICE", font=get_font(64, bold=True),
+        draw.text((layout["brand"]["x"], layout["brand"]["y"]), "PIXELVICE",
+                  font=get_font(layout["brand"]["size"], bold=True),
                   fill=(255, 255, 255))
-        if creator:
-            draw.text((80, 230), creator, font=get_font(44, bold=True), fill=gold)
-        # Wrap by PIXELS, not characters: at 110 px bold, a 16-char
-        # line like "GTA 6! (FASTEST" is wider than the frame and runs off
-        # the right edge (9 Dec 2026 e2e thumbnail). Shrink the font if a
-        # single word still does not fit.
-        max_text_width = 1080 - 160
-        font_size = 110
-        while font_size >= 60:
-            font = get_font(font_size, bold=True)
-            lines = []
-            current = ""
-            for word in hook.upper().split():
-                trial = f"{current} {word}".strip()
-                if font.getlength(trial) <= max_text_width:
-                    current = trial
-                else:
-                    if current:
-                        lines.append(current)
-                    current = word
-            if current:
-                lines.append(current)
-            if len(lines) <= 4 and all(font.getlength(line) <= max_text_width
-                                       for line in lines):
-                break
-            font_size -= 10
-        lines = lines[:4]
-        y = 1180
-        for line in lines:
-            draw.text((80, y), line, font=get_font(font_size, bold=True),
+        if layout["creator"]["text"]:
+            draw.text((layout["creator"]["x"], layout["creator"]["y"]),
+                      layout["creator"]["text"],
+                      font=get_font(layout["creator"]["size"], bold=True),
+                      fill=gold)
+        y = layout["hook_y"]
+        for line in layout["hook_lines"]:
+            draw.text((layout["margin_x"], y), line,
+                      font=get_font(layout["hook_size"], bold=True),
                       fill=(255, 255, 255),
                       stroke_width=3, stroke_fill=(0, 0, 0))
-            y += 130
-        draw.rounded_rectangle((80, 1740, 80 + 330, 1810), radius=18, fill=gold)
-        draw.text((105, 1755), "GTA 6", font=get_font(52, bold=True), fill=(10, 10, 30))
+            y += layout["line_height"]
+        badge = layout["badge"]
+        draw.rounded_rectangle((badge["x"], badge["y"],
+                                badge["x"] + badge["w"], badge["y"] + badge["h"]),
+                               radius=18, fill=gold)
+        draw.text((badge["x"] + 25, badge["y"] + 15), "GTA 6",
+                  font=get_font(52, bold=True), fill=(10, 10, 30))
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         image.save(output_path, "JPEG", quality=92)
     return Path(output_path)

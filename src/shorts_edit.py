@@ -528,27 +528,59 @@ def word_caption_filters(word_timings, width, height, facecam_zone_h=0):
 
 
 
+CTA_TEXT = "SUBSCRIBE FOR THE NEXT GTA 6 MOMENT"
+PILL_TEXT = "PIXELVICE  \u2022  GTA 6 DAILY"
+
+
+def fit_drawtext_fontsize(text, desired, width, boxborderw=0, margin=48):
+    """Largest fontsize <= desired whose rendered text + box fits width.
+
+    18 Dec 2026 (xDG0vn3W-IQ): the CTA fontsize came from height alone
+    (50 px), so the 34-char line ran off both edges of the 1080 frame
+    and only "SCRIBE FOR TOMORROW'S GTA 6 MOM" showed. Measure the real
+    font with PIL when available; fall back to a conservative
+    0.72 em/char estimate for bold caps. ``margin`` is kept clear on
+    BOTH sides, box padding included.
+    """
+    avail = max(50, int(width) - 2 * int(margin) - 2 * int(boxborderw))
+    size = int(desired)
+    try:
+        from PIL import ImageFont
+        font_path = _caption_font()
+        while size > 18 and ImageFont.truetype(font_path, size).getlength(text) > avail:
+            size -= 1
+        return size
+    except Exception:
+        while size > 18 and len(text) * 0.72 * size > avail:
+            size -= 1
+        return size
+
+
 def brand_filters(duration, width, height):
     """Series identity + subscribe CTA (16 Dec 2026 subscriber research).
 
     Viewers do not subscribe to a video with no author. Two small pills,
     inside the reference look: series name top-left at 2-4s (identity) — moved off the
     first 2s on 17 Dec: lkPQ_Hgraa0 held only 48%, and the pill
-    competed with the hook in the swipe-decision window, and a specific tomorrow-promise CTA in the last 2.5s
+    competed with the hook in the swipe-decision window, and a specific next-moment CTA in the last 2.5s
+    (3 videos/day since 18 Dec 2026, so "tomorrow" would be wrong)
     (the moment the subscribe decision happens). Never covers centre
     big words or captions.
     """
     if not duration or float(duration) < 6:
         return ""
     font = _caption_font()
-    small = max(30, int(height * 0.021))
-    cta = max(34, int(height * 0.026))
+    # Width-fit both pills: height alone overflowed the frame (18 Dec).
+    small = fit_drawtext_fontsize(PILL_TEXT, max(30, int(height * 0.021)),
+                                  width, boxborderw=12, margin=36)
+    cta = fit_drawtext_fontsize(CTA_TEXT, max(34, int(height * 0.026)),
+                                width, boxborderw=14, margin=48)
     end_start = max(0.0, float(duration) - 2.5)
-    top = ("drawtext=fontfile={f}:text='PIXELVICE  •  GTA 6 DAILY':"
+    top = ("drawtext=fontfile={f}:text='" + PILL_TEXT + "':"
            "fontsize={s}:fontcolor=white:borderw=3:bordercolor=black:"
            "box=1:boxcolor=black@0.55:boxborderw=12:x=36:y={y}:"
            "enable='between(t,2.0,4.0)'").format(f=font, s=small, y=int(height*0.035))
-    bottom = ("drawtext=fontfile={f}:text='SUBSCRIBE FOR TOMORROW\u2019S GTA 6 MOMENT':"
+    bottom = ("drawtext=fontfile={f}:text='" + CTA_TEXT + "':"
               "fontsize={s}:fontcolor=white:borderw=3:bordercolor=black:"
               "box=1:boxcolor=red@0.85:boxborderw=14:x=(w-text_w)/2:y={y}:"
               "enable='between(t,{a:.3f},{b:.3f})'").format(
