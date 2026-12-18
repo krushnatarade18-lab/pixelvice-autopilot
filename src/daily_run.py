@@ -552,6 +552,24 @@ def build_topic(candidate, moment, fingerprint, game):
             signals.get("gemini_reason", "") or what_happened,
             signals.get("gemini_hook", ""), excerpt)
         ai_title_source = "gemini" if ai_title else ""
+    if not ai_title:
+        # Run #87: Gemini 429/404 + Groq empty rejected strong
+        # candidates at the title gate and emptied the slot. Build a
+        # specific local title from the moment evidence instead;
+        # generic filler still fails its quality check and rejects.
+        try:
+            from src.local_title import local_title
+            from src.refcopy import series_tag
+        except ImportError:
+            from local_title import local_title
+            from refcopy import series_tag
+        ai_title = local_title(
+            creator, game,
+            signals.get("gemini_reason", "") or what_happened,
+            signals.get("gemini_hook", ""), excerpt,
+            source_title=candidate.get("title", ""),
+            series=series_tag())
+        ai_title_source = "local" if ai_title else ""
     # Gemini-designed thumbnail text (Krishna, 18 Dec 2026): max 3
     # huge words. Fail-soft: pipeline derives 3 words from the title.
     thumbnail_design = None
@@ -679,7 +697,7 @@ def _render_entry(entry):
     topic = build_topic(candidate, moment, entry["fingerprint"],
                         detected_game_for_candidate(candidate))
     if not str(topic.get("ai_title") or "").strip():
-        print("STRICT REJECT: no AI title (fallback title banned 18 Dec).", flush=True)
+        print("STRICT REJECT: no specific title (AI and local both failed).", flush=True)
         return None
     script = moment.get("transcript_excerpt", "") or topic.get("transcript_excerpt", "")
     facecam_box = None

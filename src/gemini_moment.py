@@ -23,7 +23,12 @@ import urllib.request
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 # New keys may not have the 2.5 family; try current Flash first, then
 # fall back. GEMINI_MODEL overrides the whole list.
-DEFAULT_MODELS = ("gemini-3.6-flash", "gemini-2.5-flash", "gemini-2.0-flash")
+# Run #87: 3.6-flash 404 on this key, 2.5-flash 429, 2.0-flash shut
+# down - the whole list failed. Wider current Flash/Lite ladder so
+# one model's 404/quota moves to the next instead of killing titles.
+DEFAULT_MODELS = ("gemini-3.6-flash", "gemini-3.5-flash-lite",
+                  "gemini-3.1-flash-lite", "gemini-2.5-flash",
+                  "gemini-2.5-flash-lite")
 MIN_SCORE = 60.0
 MIN_SECONDS = 15.0
 MAX_SECONDS = 60.0  # Krishna 18 Dec: best ~1 min funny part, ideal 18-35s
@@ -169,10 +174,7 @@ def _ask_gemini(video_id, api_key, window_start=0.0, window_end=None):
                 if exc.code == 404:
                     break
                 if exc.code in (429, 503):
-                    if attempt == 1:
-                        time.sleep(30)
-                        continue
-                    break
+                    break  # quota/busy is per-model: try the next one
                 return None
             except Exception as exc:
                 print(f"Gemini {model} attempt {attempt} failed: "
@@ -230,7 +232,8 @@ def gemini_title(creator, game, reason, hook, excerpt):
         if 10 <= len(title) <= 90:
             print(f"Gemini title: {title}", flush=True)
             return title
-        return None
+        print(f"Gemini title {model}: unusable answer, next model",
+              flush=True)
     return None
 
 
@@ -389,7 +392,7 @@ def gemini_thumbnail_hook(creator, game, reason, hook, title=""):
             continue
         words = str(data.get("text", "")).upper().split()[:3]
         if not words:
-            return None
+            continue
         result = {"text": " ".join(words)[:32],
                   "emotion": str(data.get("emotion", "")).strip().lower()[:20]}
         print(f"Gemini thumbnail text: {result['text']}", flush=True)
