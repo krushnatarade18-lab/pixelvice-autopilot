@@ -391,7 +391,7 @@ def measure_mean_luma(path):
     return round(sum(values) / len(values), 2)
 
 
-def check_brightness(path, minimum=42.0):
+def check_brightness(path, minimum=50.0):
     """Dark-footage gate: mean luma must clear ``minimum``/255.
 
     15 Dec 2026: under-bridge dark footage (fbMGQBV1CI4) held only

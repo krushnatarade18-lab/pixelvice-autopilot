@@ -229,3 +229,35 @@ def score_moment(clip_path, title="", moment_score=None, duration=None):
     rounded = {k: (round(v, 1) if isinstance(v, (int, float)) else v)
                for k, v in parts.items()}
     return round(total, 1), rounded
+
+
+# --- Strict quality gate (Krishna, 18 Dec 2026 evening) ---
+# Morning Short: 1.8k views. Evening Short: ~70 views, 28% stayed.
+# Cause: tournament picked the best of a weak bench — there was NO
+# minimum bar, so "least bad" uploaded. Krishna's order: a bad video
+# must never upload; an empty slot beats a weak video.
+STRICT_MIN_TOTAL = 62.0
+STRICT_MIN_HOOK = 24.0      # of 45, first 2 seconds
+STRICT_MIN_PAYOFF = 4.0     # of 10
+STRICT_MIN_BRIGHTNESS = 10.0  # full marks only: yavg 50-160, not dark
+STRICT_MIN_TITLE = 4.0
+STRICT_MIN_DURATION = 7.0
+
+def strict_gate(score, parts):
+    """(ok, reasons): hard minimum bar, not just tournament rank."""
+    reasons = []
+    if score < STRICT_MIN_TOTAL:
+        reasons.append(f"total {score} < {STRICT_MIN_TOTAL}")
+    if parts.get("hook", 0) < STRICT_MIN_HOOK:
+        reasons.append(f"weak first-2s hook {parts.get('hook')} < {STRICT_MIN_HOOK}")
+    if parts.get("cap"):
+        reasons.append(f"hook cap: {parts['cap']}")
+    if parts.get("brightness", 0) < STRICT_MIN_BRIGHTNESS:
+        reasons.append("dark footage")
+    if parts.get("payoff", 0) < STRICT_MIN_PAYOFF:
+        reasons.append("no clear payoff")
+    if parts.get("title", 0) < STRICT_MIN_TITLE:
+        reasons.append("weak title hook")
+    if parts.get("duration", 0) < STRICT_MIN_DURATION:
+        reasons.append("bad length")
+    return (not reasons), reasons

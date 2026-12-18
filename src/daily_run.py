@@ -621,6 +621,9 @@ def _render_entry(entry):
     clip_path, creator = entry["clip_path"], entry["creator"]
     topic = build_topic(candidate, moment, entry["fingerprint"],
                         detected_game_for_candidate(candidate))
+    if not str(topic.get("ai_title") or "").strip():
+        print("STRICT REJECT: no AI title (fallback title banned 18 Dec).", flush=True)
+        return None
     script = moment.get("transcript_excerpt", "") or topic.get("transcript_excerpt", "")
     facecam_box = None
     try:
@@ -720,16 +723,31 @@ def run_main_path(audio_override=None):
     if not gated:
         print("no GTA 6 moment today")
         return None
-    entries = []
+    # Strict gate (18 Dec evening, Krishna): scan deeper until 5
+    # candidates PASS the minimum bar; weak ones never enter the
+    # tournament. None pass = NO upload this slot, never least-bad.
+    try:
+        from src.retention_score import strict_gate
+    except ImportError:
+        from retention_score import strict_gate
+    entries, rejected = [], []
     for candidate in gated[:MAX_CANDIDATES]:
-        if len(entries) >= 5:  # 17 Dec: 3 candidates all failed QC, day lost; deeper bench
+        if len(entries) >= 5:
             break
         entry = _prepare_entry(candidate)
-        if entry:
+        if not entry:
+            continue
+        ok, reasons = strict_gate(entry["score"], entry["parts"])
+        if ok:
             entries.append(entry)
+        else:
+            rejected.append((entry["candidate"].get("video_id"), entry["score"], reasons))
+            print(f"STRICT REJECT {entry['candidate'].get('video_id')} "
+                  f"score={entry['score']}: {'; '.join(reasons)}", flush=True)
     if not entries:
-        print("Top-video path: no candidate produced a usable clip.")
-        return None
+        print(f"STRICT GATE: no candidate passed ({len(rejected)} rejected). "
+              "NO UPLOAD this slot — empty slot beats a bad video.")
+        return {"strict_reject": True, "rejected": rejected}
     entries.sort(key=lambda e: e["score"], reverse=True)
     print("Tournament order: " + ", ".join(
         f"{e['candidate'].get('video_id')}={e['score']}" for e in entries),
@@ -762,6 +780,8 @@ def main(argv=None):
     # no upload.
     receipt = run_main_path(audio_override=args.audio)
     if receipt is not None:
+        if receipt.get("strict_reject"):
+            print("no media today (strict quality gate — no bad video)")
         return 0
 
     print("Top-video path yielded no media; trying the user-clips fallback.")

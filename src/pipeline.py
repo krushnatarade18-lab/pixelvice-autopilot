@@ -855,6 +855,10 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
         from refcopy import emphasis_words as _emphasis_words
     emphasis = _emphasis_words(word_timings, topic.get("title", ""),
                                " ".join(w.get("word", "") for w in word_timings))
+    if emphasis and float(emphasis[0]["start"]) > 5.0:
+        raise RuntimeError(
+            f"Preflight failed: hook too late — first emphasis word at "
+            f"{emphasis[0]['start']:.1f}s (strict gate 18 Dec: max 5s).")
     if emphasis and float(emphasis[0]["start"]) > 3.0:
         print(f"WARNING: hook is late — first emphasis word at "
               f"{emphasis[0]['start']:.1f}s (should be within 3s).", flush=True)
