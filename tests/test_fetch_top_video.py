@@ -21,6 +21,7 @@ from src import fetch_top_video as fetch
 from src import pipeline
 from src import daily_history
 from src.shorts_edit import _make_original_audio_bed
+from src import gemini_moment, retention_score
 
 
 def make_clip(path, seconds=10):
@@ -299,6 +300,12 @@ class DailyRunTests(unittest.TestCase):
         with patch.object(daily_run, "ensure_ranked_candidates", return_value=rows), \
                 patch.object(fetch, "download_candidate", return_value=downloaded), \
                 patch.object(daily_run, "detect_top_moment", return_value=self._moment()), \
+                patch.object(retention_score, "score_moment",
+                             return_value=(85.0, {"hook": 30.0, "brightness": 10.0, "payoff": 10.0, "title": 10.0, "duration": 10.0})), \
+                patch.object(gemini_moment, "gemini_title",
+                             return_value="He screamed in GTA 6!"), \
+                patch.object(gemini_moment, "gemini_thumbnail_hook",
+                             return_value={"text": "HE SCREAMED!", "emotion": "shocked"}), \
                 patch.object(pipeline, "render") as mock_render, \
                 patch.object(pipeline, "upload_video",
                              return_value={"video_id": "up1", "privacy_status": "private"}) as mock_upload, \
@@ -328,6 +335,12 @@ class DailyRunTests(unittest.TestCase):
                 patch.object(fetch, "download_candidate", side_effect=[first, second]), \
                 patch.object(daily_run, "detect_top_moment",
                              side_effect=[None, self._moment()]), \
+                patch.object(retention_score, "score_moment",
+                             return_value=(85.0, {"hook": 30.0, "brightness": 10.0, "payoff": 10.0, "title": 10.0, "duration": 10.0})), \
+                patch.object(gemini_moment, "gemini_title",
+                             return_value="He screamed in GTA 6!"), \
+                patch.object(gemini_moment, "gemini_thumbnail_hook",
+                             return_value={"text": "HE SCREAMED!", "emotion": "shocked"}), \
                 patch.object(pipeline, "render"), \
                 patch.object(pipeline, "upload_video",
                              return_value={"video_id": "up2", "privacy_status": "private"}) as mock_upload, \
