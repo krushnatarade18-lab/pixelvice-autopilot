@@ -72,7 +72,9 @@ class SeoMetadataTests(unittest.TestCase):
         topic = self._topic()
         topic["transcript_excerpt"] = "I just ranked up 1593 percent in one game"
         meta = build_seo_metadata(topic)
-        self.assertEqual(meta["title"], "He ranked up 1593% in ONE GAME | Typical Gamer")
+        self.assertTrue(meta["title"].startswith(
+            "He ranked up 1593% in ONE GAME | Typical Gamer | "
+            "GTA 6 Daily Moment #"), meta["title"])  # fallback episode (18 Dec)
         self.assertLessEqual(len(meta["title"]), 100)
 
     def test_title_without_a_number_is_a_bold_claim(self):

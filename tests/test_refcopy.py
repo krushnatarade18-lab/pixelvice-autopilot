@@ -256,7 +256,9 @@ class SeoTests(unittest.TestCase):
                  "source_title": "Ranked up"}
         title = build_reference_title(
             topic, moment={"transcript_excerpt": "I just ranked up 1593 percent in one game"})
-        self.assertEqual(title, "He ranked up 1593% in ONE GAME | Typical Gamer")
+        self.assertTrue(title.startswith(
+            "He ranked up 1593% in ONE GAME | Typical Gamer | "
+            "GTA 6 Daily Moment #"), title)  # fallback carries episode (18 Dec)
         self.assertTrue(title_has_number_or_claim(title))
         self.assertLessEqual(len(title), 100)
 

@@ -547,11 +547,13 @@ def fit_drawtext_fontsize(text, desired, width, boxborderw=0, margin=48):
     try:
         from PIL import ImageFont
         font_path = _caption_font()
-        while size > 18 and ImageFont.truetype(font_path, size).getlength(text) > avail:
+        # Floor 14, not 18: on a narrow frame an 18 px floor could
+        # still overflow (18 Dec 2026 CTA clip, Q6SAkM9ptO0).
+        while size > 14 and ImageFont.truetype(font_path, size).getlength(text) > avail:
             size -= 1
         return size
     except Exception:
-        while size > 18 and len(text) * 0.72 * size > avail:
+        while size > 14 and len(text) * 0.72 * size > avail:
             size -= 1
         return size
 

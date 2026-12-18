@@ -806,13 +806,16 @@ def ai_title(topic):
     return ""
 
 
-def build_reference_title(topic, moment=None):
+def build_reference_title(topic, moment=None, today=None):
     """Bold claim + specific surprising number, like the reference.
 
     Reference: "I ranked up 1593% in ONE GAME". The number must come
     from the moment itself (transcript / source title) — never invented.
     Without a number, a claim title ("He did the IMPOSSIBLE in GTA 6").
-    Capped at YouTube's 100-character title limit.
+    Capped at YouTube's 100-character title limit. The no-AI-title
+    fallback also carries the series episode ("GTA 6 Daily Moment #N",
+    18 Dec 2026: Q6SAkM9ptO0's fallback title had no episode number
+    while its description did).
     """
     creator = str(topic.get("creator_name", "") or "").strip()
     game = detected_game(topic)
@@ -840,10 +843,13 @@ def build_reference_title(topic, moment=None):
         title = f"He did the IMPOSSIBLE in {game}"
     if creator:
         title = f"{title} | {creator}"
-    if len(title) > 100:
-        cut = title[:100]
+    # Series episode in the fallback title too (18 Dec 2026); the
+    # suffix is never truncated away by the 100-char cap.
+    suffix = f" | {series_tag(today)}"
+    if len(title) + len(suffix) > 100:
+        cut = title[:100 - len(suffix)]
         title = cut.rsplit(" ", 1)[0] if " " in cut else cut
-    return title
+    return title + suffix
 
 
 

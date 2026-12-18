@@ -577,10 +577,12 @@ def thumbnail_layout(hook, creator=""):
             lines.append(current)
         return lines
 
-    # Shrink to fit 3 lines, but not below 68 px — past that, dropping
-    # words keeps the thumbnail readable instead of shrinking to mush.
-    font_size, lines = 68, _wrap(68)
-    for size in range(110, 63, -6):
+    # Shrink to fit 3 lines before dropping any word. The floor was
+    # 68 px, which truncated the generic fallback hook ("A STANDOUT
+    # GRAND THEFT AUTO VI MOMENT FROM …", Q6SAkM9ptO0, 18 Dec 2026);
+    # 50 px still reads clearly on a 1080-wide thumbnail and fits it.
+    font_size, lines = 50, _wrap(50)
+    for size in range(110, 47, -6):
         candidate = _wrap(size)
         if len(candidate) <= 3 and all(
                 get_font(size, bold=True).getlength(l) <= max_w
@@ -613,6 +615,27 @@ def thumbnail_layout(hook, creator=""):
     }
 
 
+def thumbnail_hook(topic):
+    """Short hook text for the thumbnail, never the long generic title.
+
+    AI title first. When Gemini/Groq failed, topic["title"] is the
+    generic "A standout <game> moment from <creator>" template, which
+    wrapped to a truncated "… MOMENT FROM …" on Q6SAkM9ptO0
+    (18 Dec 2026). The creator name is already drawn separately, so
+    the generic template collapses to a short game-moment hook that
+    fits at a large size with nothing cut.
+    """
+    hook = str(topic.get("ai_title") or topic.get("gemini_title")
+               or topic.get("groq_title") or topic.get("title")
+               or topic.get("source_title") or "GTA 6").strip()
+    hook = hook.split("|")[0].strip()
+    if re.match(r"a standout\b.*\bmoment from\b", hook, re.IGNORECASE):
+        if re.search(r"gta|grand theft auto", hook, re.IGNORECASE):
+            return "INSANE GTA 6 MOMENT"
+        return "INSANE MOMENT"
+    return hook
+
+
 def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
     """1080x1920 thumbnail from the moment-peak frame + hook text.
 
@@ -637,10 +660,7 @@ def make_thumbnail(topic, clip_path, output_path, peak_fraction=0.5):
         duration = 30.0
     # Hook = the AI title (short, bold claim), never the long source
     # title (Krishna, 12 Dec 2026 — professional thumbnail).
-    hook = str(topic.get("ai_title") or topic.get("gemini_title")
-               or topic.get("groq_title") or topic.get("title")
-               or topic.get("source_title") or "GTA 6").strip()
-    hook = hook.split("|")[0].strip()
+    hook = thumbnail_hook(topic)
     creator = str(topic.get("creator_name", "") or "").strip().upper()
     with tempfile.TemporaryDirectory() as td:
         # Brightest expressive frame (15 Dec 2026: middle frame was a
