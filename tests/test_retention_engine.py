@@ -21,7 +21,7 @@ class RetentionEngineTests(unittest.TestCase):
     def test_boss_filter_loop_and_grade(self):
         f = boss_video_filter(20, [2.0, 4.0], 1080, 1920)
         self.assertIn("looptail", f)
-        self.assertIn("scale=1080:1920", f)
+        self.assertIn("crop=1080:1920", f)
         self.assertIn("cas=0.55", f)
 
     def test_swipe_score_strong_beats_weak(self):
