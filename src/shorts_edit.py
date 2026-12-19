@@ -1566,6 +1566,23 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
     final_lufs = apply_loudness_target(output_path)
     if final_lufs is not None:
         print(f"Final loudness: {final_lufs:.2f} LUFS.", flush=True)
+    # Retention engine boss pass (19 Dec 2026, Krishna): cold-open hook,
+    # pattern interrupts every ~2s, loop tail, mature grade, crf17.
+    # Failure here must not lose a QC-passing video — keep original.
+    if audio_path is None:
+        try:
+            try:
+                from .retention_engine import boss_polish_pass
+            except ImportError:
+                from retention_engine import boss_polish_pass
+            boss_polish_pass(output_path, duration, width, height,
+                             word_timings=word_timings, temp_root=temp_root)
+            final_lufs = apply_loudness_target(output_path)
+            if final_lufs is not None:
+                print(f"Post-boss loudness: {final_lufs:.2f} LUFS.", flush=True)
+        except Exception as exc:
+            print(f"Boss polish failed ({exc}); keeping pre-boss render.",
+                  flush=True)
     return duration
 
 

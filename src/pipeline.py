@@ -983,6 +983,16 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
         print(f"Brightness gate after brighten: {bright_reason}", flush=True)
     if not bright_ok:
         raise RuntimeError(f"Preflight failed: {bright_reason}.")
+    # Swipe gate (19 Dec 2026): first 2s motion+voice must hold viewers.
+    try:
+        from .retention_engine import check_swipe_gate
+    except ImportError:
+        from retention_engine import check_swipe_gate
+    swipe_ok, _swipe_score, swipe_reason = check_swipe_gate(
+        OUT / "pixelvice_short.mp4")
+    print(f"Swipe gate: {swipe_reason}", flush=True)
+    if not swipe_ok:
+        raise RuntimeError(f"Preflight failed: {swipe_reason}.")
     # Voice-clarity diagnostic (11 Dec): the presence band (2-4 kHz)
     # vs the low band (<300 Hz). A WARNING only, not a hard gate — the
     # ratio depends on the content's own spectrum (a male voice's
