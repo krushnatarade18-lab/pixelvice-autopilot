@@ -1179,7 +1179,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
     facecam_mask_path = None
     facecam_border_path = None
     source_dims = (0, 0)
-    if facecam_box and gameplay_clips:
+    if gameplay_clips:
         first_info = source_media_info[id(gameplay_clips[0])]
         first_video = next(
             (row for row in first_info.get("streams", [])
@@ -1190,7 +1190,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                                int(first_video.get("height") or 0))
             except (TypeError, ValueError):
                 source_dims = (0, 0)
-        if source_dims[0] > source_dims[1] > 0:
+        if facecam_box and source_dims[0] > source_dims[1] > 0:
             two_part = True
             try:
                 from .refcopy import facecam_zone_height as _facecam_zone_height
@@ -1278,9 +1278,12 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                     from .refcopy import gameplay_crop_for_facecam as _crop_for_facecam
                 except ImportError:
                     from refcopy import gameplay_crop_for_facecam as _crop_for_facecam
-                margin_w, margin_h = int(width * 1.3), int(game_zone_h * 1.3)
-                crop_x, crop_y, scaled_w, scaled_h = _crop_for_facecam(
-                    source_dims[0], source_dims[1], margin_w, margin_h, facecam_box)
+                try:
+                    from .refcopy import gameplay_framing_plan as _framing_plan
+                except ImportError:
+                    from refcopy import gameplay_framing_plan as _framing_plan
+                _plan = _framing_plan(source_dims[0], source_dims[1],
+                                      width, game_zone_h, facecam_box)
                 fx, fy = int(facecam_box["x"]), int(facecam_box["y"])
                 fw, fh = int(facecam_box["w"]), int(facecam_box["h"])
                 # Full framing (Krishna 15 Dec 22:23): whole character
@@ -1292,7 +1295,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                     f"[facesrc]crop={fw}:{fh}:{fx}:{fy},scale={width}:{facecam_zone_h}:force_original_aspect_ratio=decrease:flags=lanczos,pad={width}:{facecam_zone_h}:(ow-iw)/2:(oh-ih)/2:black,"f"{premium_grade_filters(face=True)},setsar=1,format=rgba[face_scaled];"
                     f"[face_scaled][2:v]alphamerge[face_r];"
                     f"[gamebg]scale={width}:{game_zone_h}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{game_zone_h},gblur=sigma=40,eq=brightness=-0.10[gbg];"
-                    f"[gamesrc]scale={width}:-2:flags=lanczos,fps={FPS},"
+                    f"[gamesrc]scale={_plan['scaled_w']}:{_plan['scaled_h']}:flags=lanczos,crop={_plan['crop_w']}:{_plan['crop_h']}:{_plan['crop_x']}:(ih-oh)/2,fps={FPS},"
                     + slowmo
                     + f"{premium_grade_filters()},setsar=1[gfg];"
                     f"[gbg][gfg]overlay=(W-w)/2:(H-h)/2[game];"
@@ -1301,12 +1304,19 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                     "[stacked][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
                 )
             else:
-                # Full framing: whole frame visible (fit width),
-                # blurred fill top/bottom — no middle-only crop.
+                # Framing (20 Dec fix): landscape gameplay zoomed to
+                # fill ~45%+ of frame height, not a 32% fit-width
+                # strip between blurred bars. Side crop capped.
+                try:
+                    from .refcopy import gameplay_framing_plan as _framing_plan
+                except ImportError:
+                    from refcopy import gameplay_framing_plan as _framing_plan
+                _plan = _framing_plan(source_dims[0], source_dims[1],
+                                      width, height)
                 video_filter = (
                     f"[0:v]split=2[bgsrc][fgsrc];"
                     f"[bgsrc]scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},gblur=sigma=40,eq=brightness=-0.10[bbg];"
-                    f"[fgsrc]scale={width}:-2:flags=lanczos,fps={FPS},"
+                    f"[fgsrc]scale={_plan['scaled_w']}:{_plan['scaled_h']}:flags=lanczos,crop={_plan['crop_w']}:{_plan['crop_h']}:{_plan['crop_x']}:(ih-oh)/2,fps={FPS},"
                     + slowmo
                     + f"{premium_grade_filters()},setsar=1[bfg];"
                     f"[bbg][bfg]overlay=(W-w)/2:(H-h)/2[base];"

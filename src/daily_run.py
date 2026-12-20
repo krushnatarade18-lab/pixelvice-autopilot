@@ -542,6 +542,13 @@ def build_topic(candidate, moment, fingerprint, game):
         signals.get("gemini_reason", "") or what_happened,
         signals.get("gemini_hook", ""), excerpt)
     ai_title_source = "groq" if ai_title else ""
+    try:
+        from src.local_title import title_hook_specific as _specific
+    except ImportError:
+        from local_title import title_hook_specific as _specific
+    if ai_title and not _specific(ai_title):
+        print(f"Generic AI title rejected: {ai_title!r}", flush=True)
+        ai_title, ai_title_source = None, ""
     if not ai_title:
         try:
             from src.gemini_moment import gemini_title
@@ -552,6 +559,9 @@ def build_topic(candidate, moment, fingerprint, game):
             signals.get("gemini_reason", "") or what_happened,
             signals.get("gemini_hook", ""), excerpt)
         ai_title_source = "gemini" if ai_title else ""
+        if ai_title and not _specific(ai_title):
+            print(f"Generic AI title rejected: {ai_title!r}", flush=True)
+            ai_title, ai_title_source = None, ""
     if not ai_title:
         # Run #87: Gemini 429/404 + Groq empty rejected strong
         # candidates at the title gate and emptied the slot. Build a
@@ -823,9 +833,17 @@ def run_main_path(audio_override=None):
         print(f"STRICT GATE: no candidate passed ({len(rejected)} rejected). "
               "NO UPLOAD this slot — empty slot beats a bad video.")
         return {"strict_reject": True, "rejected": rejected}
-    entries.sort(key=lambda e: e["score"], reverse=True)
+    # Creator continuity (20 Dec, Vexinta lesson): proven creators on
+    # OUR channel win ties/near-ties so YouTube keeps sending the
+    # audience it already found. Strict gate above used the RAW
+    # score, so the bonus can never rescue a weak clip.
+    for e in entries:
+        e["continuity_bonus"] = rank_moments.creator_continuity_bonus(e["creator"])
+        e["tournament_score"] = round(e["score"] + e["continuity_bonus"], 1)
+    entries.sort(key=lambda e: e["tournament_score"], reverse=True)
     print("Tournament order: " + ", ".join(
-        f"{e['candidate'].get('video_id')}={e['score']}" for e in entries),
+        f"{e['candidate'].get('video_id')}={e['score']}"
+        f"+{e['continuity_bonus']}" for e in entries),
         flush=True)
     for entry in entries:
         try:

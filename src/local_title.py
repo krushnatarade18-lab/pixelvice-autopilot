@@ -87,6 +87,20 @@ def title_quality_ok(title, creator="", series=""):
     return True
 
 
+def title_hook_specific(title):
+    """True when a title names something concrete (20 Dec fix).
+
+    AI titles were accepted unchecked; generic ones ("He did the
+    IMPOSSIBLE in GTA 6", repeated verbatim on 18 Dec) tell neither
+    viewer nor YouTube what happens. Specific = no generic filler
+    and at least 3 content words in the hook part.
+    """
+    hook = _clean(title).split("|")[0]
+    if any(g in hook.lower() for g in _GENERIC):
+        return False
+    return len(_specific_words(hook)) >= 3
+
+
 def _quote_hook(hook, excerpt):
     """Creator's exact excited words, 3-7 words, if distinctive."""
     for source in (hook, excerpt):

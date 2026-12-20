@@ -403,3 +403,89 @@ def check_brightness(path, minimum=50.0):
     if luma < minimum:
         return False, luma, f"video too dark: mean luma {luma:.0f}/255 (< {minimum:.0f})"
     return True, luma, f"brightness mean luma {luma:.0f}/255"
+
+
+# --- Framing gate (20 Dec 2026) -------------------------------------------
+# The evening video was a narrow gameplay strip between huge blurred
+# bars with a tiny facecam; every numeric gate passed it. Measure how
+# much of the frame height is SHARP content (row detail) vs blurred
+# fill (near-zero detail). Captions/face zone count as sharp, so the
+# bar is conservative: a real layout clears it easily, a strip fails.
+FRAMING_MIN_SHARP_FRACTION = 0.42
+_FRAMING_ROW_DETAIL_MIN = 3.0
+
+
+def sharp_band_fraction(row_details, threshold=_FRAMING_ROW_DETAIL_MIN):
+    """Fraction of rows whose detail clears ``threshold`` (pure)."""
+    rows = list(row_details or [])
+    if not rows:
+        return 0.0
+    return sum(1 for d in rows if d >= threshold) / len(rows)
+
+
+def _frame_row_details(path, when):
+    """Per-row horizontal detail of one frame via ffmpeg PPM, or None."""
+    proc = subprocess.run(
+        ["ffmpeg", "-v", "error", "-ss", f"{when:.2f}", "-i", str(path),
+         "-frames:v", "1", "-vf", "scale=180:-2,format=gray",
+         "-f", "image2pipe", "-vcodec", "ppm", "-"],
+        capture_output=True, timeout=120)
+    data = proc.stdout or b""
+    # Parse P5/P6 header: magic, width, height, maxval, single whitespace.
+    parts = data.split(None, 4)
+    if len(parts) < 5 or parts[0] not in (b"P5", b"P6"):
+        return None
+    try:
+        w, h = int(parts[1]), int(parts[2])
+    except ValueError:
+        return None
+    header_len = len(data) - len(parts[4])
+    pixels = data[header_len:]
+    channels = 1 if parts[0] == b"P5" else 3
+    if len(pixels) < w * h * channels:
+        return None
+    details = []
+    for y in range(h):
+        row = pixels[y * w * channels:(y + 1) * w * channels:channels]
+        if len(row) < 2:
+            details.append(0.0)
+            continue
+        details.append(
+            sum(abs(row[i + 1] - row[i]) for i in range(len(row) - 1))
+            / (len(row) - 1))
+    return details
+
+
+def measure_framing_band(path):
+    """Median sharp-row fraction over 3 sampled frames, or None."""
+    try:
+        info = probe_media_info(path)
+        duration = float(info.get("format", {}).get("duration", 0) or 0)
+    except Exception:
+        return None
+    if duration <= 0:
+        return None
+    fractions = []
+    for frac in (0.25, 0.5, 0.75):
+        try:
+            rows = _frame_row_details(path, duration * frac)
+        except (subprocess.SubprocessError, OSError):
+            rows = None
+        if rows:
+            fractions.append(sharp_band_fraction(rows))
+    if not fractions:
+        return None
+    fractions.sort()
+    return round(fractions[len(fractions) // 2], 3)
+
+
+def check_framing(path, minimum=FRAMING_MIN_SHARP_FRACTION):
+    """(ok, fraction, reason): reject narrow-strip framing."""
+    fraction = measure_framing_band(path)
+    if fraction is None:
+        return False, None, "framing could not be measured"
+    if fraction < minimum:
+        return False, fraction, (
+            f"narrow-strip framing: only {fraction:.0%} of frame height "
+            f"is sharp content (< {minimum:.0%})")
+    return True, fraction, f"framing sharp band {fraction:.0%} of frame"

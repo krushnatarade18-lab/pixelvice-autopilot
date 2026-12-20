@@ -983,6 +983,16 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
         print(f"Brightness gate after brighten: {bright_reason}", flush=True)
     if not bright_ok:
         raise RuntimeError(f"Preflight failed: {bright_reason}.")
+    # Framing gate (20 Dec 2026): narrow gameplay strip between
+    # blurred bars passed every numeric gate and viewers swiped.
+    try:
+        from .quality_control import check_framing as _cf
+    except ImportError:
+        from quality_control import check_framing as _cf
+    frame_ok, _band, frame_reason = _cf(OUT / "pixelvice_short.mp4")
+    print(f"Framing gate: {frame_reason}", flush=True)
+    if not frame_ok:
+        raise RuntimeError(f"Preflight failed: {frame_reason}.")
     # Swipe gate (19 Dec 2026): first 2s motion+voice must hold viewers.
     try:
         from .retention_engine import check_swipe_gate

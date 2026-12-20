@@ -34,12 +34,26 @@ def _scaled(values):
     return [(v - low) / (high - low) for v in logs]
 
 
-# Proven on OUR channel (15 Dec 2026 analysis): TheBurntPeanut Short
+# Proven on OUR channel (updated 20 Dec 2026): Typical Gamer Short
+# xDG0vn3W-IQ is channel No.1 (2,333 views); TheBurntPeanut Short
 # 3lNQawBStaY hit 1,374 views/15 likes in ~11h, channel No.1, ahead of
 # the previous best 1,209. Small ranking bonus only -- GTA relevance
 # gate and moment quality still decide; never enough to push a weak
 # clip past a strong one.
-CREATOR_PERFORMANCE_BONUS = {"TheBurntPeanut": 8.0}
+CREATOR_PERFORMANCE_BONUS = {"Typical Gamer": 8.0, "TheBurntPeanut": 4.0}
+
+
+def creator_continuity_bonus(creator):
+    """Small tournament tie-break for creators proven on OUR channel.
+
+    Vexinta lesson (20 Dec): the audience YouTube found for the
+    winning topic/creator is an asset -- switching away from it
+    starved the next video. Typical Gamer made the channel No.1
+    (2,333 views, 18 Dec) and TheBurntPeanut the 70%-stayed best
+    (1,374). Bonus only reorders candidates that already passed
+    the strict gate; it never rescues a weak clip.
+    """
+    return CREATOR_PERFORMANCE_BONUS.get(str(creator or "").strip(), 0.0)
 
 
 def rank_candidates(candidates, now=None):

@@ -322,7 +322,7 @@ class FacecamTests(unittest.TestCase):
         self.assertLess(box["x"], 80)
         self.assertLess(box["y"], 60)
         self.assertGreater(box["w"], 100)
-        self.assertEqual(box["frames_won"], 3)
+        self.assertEqual(box["frames_won"], 5)  # 5 sample frames (20 Dec)
 
     def test_uniform_pink_frame_is_not_a_facecam(self):
         # The 11 Dec rug: high skin-tone fraction, ~no edges — the old

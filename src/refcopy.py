@@ -588,7 +588,7 @@ def detect_facecam_box(video_path, duration=None, sample_times=None):
         return None
     if duration <= 0:
         return None
-    times = sample_times or [duration * 0.25, duration * 0.5, duration * 0.75]
+    times = sample_times or [duration * f for f in (0.15, 0.35, 0.5, 0.65, 0.85)]
     # Detection runs on a small frame (320 px wide): fast, and the box
     # is scaled back to source pixels at the end.
     det_w, det_h = 320, 180
@@ -716,6 +716,44 @@ def gameplay_crop_for_facecam(src_w, src_h, zone_w, zone_h, facecam_rect):
             # Facecam on the left: crop gameplay from the right.
             crop_x = max(0, scaled_w - zone_w)
     return (int(crop_x), int(crop_y), int(scaled_w), int(scaled_h))
+
+
+def gameplay_framing_plan(src_w, src_h, out_w, zone_h, facecam_rect=None):
+    """How big the gameplay sits inside its zone (20 Dec 2026 fix).
+
+    The old fit-width layout put a 16:9 source into a 9:16 Short at
+    only ~32% of the frame height -- a narrow strip between huge
+    blurred bars, facecam tiny inside it (20 Dec evening video).
+    Viewers swipe past a strip. This plan zooms the gameplay up to
+    1.45x the output width (side crop at most ~31%, centre character
+    stays visible; never the old middle-slice centre crop) so the
+    sharp gameplay fills at least ~45% of a full frame or ~66% of
+    the two-part game zone. When a facecam was detected, the crop
+    dodges its side so the face never appears twice.
+    Returns dict(scaled_w, scaled_h, crop_w, crop_h, crop_x,
+    fill_fraction). Portrait/square sources fill the width as before.
+    """
+    src_w, src_h, out_w, zone_h = int(src_w), int(src_h), int(out_w), int(zone_h)
+    if src_w <= 0 or src_h <= 0 or out_w <= 0 or zone_h <= 0:
+        return {"scaled_w": out_w, "scaled_h": zone_h, "crop_w": out_w,
+                "crop_h": zone_h, "crop_x": 0, "fill_fraction": 1.0}
+    fit_scale = out_w / src_w
+    if src_w > src_h:  # landscape: zoom past fit-width, capped
+        want_h = zone_h * 0.68
+        zoom_scale = min(1.45 * fit_scale, want_h / src_h)
+        scale = max(fit_scale, zoom_scale)
+    else:
+        scale = fit_scale
+    scaled_w = max(out_w, int(round(src_w * scale)) // 2 * 2)
+    scaled_h = max(2, int(round(src_h * scale)) // 2 * 2)
+    crop_h = min(scaled_h, zone_h)
+    crop_x = max(0, (scaled_w - out_w) // 2)
+    if facecam_rect and scaled_w > out_w:
+        face_cx = float(facecam_rect.get("x", 0)) + float(facecam_rect.get("w", 0)) / 2
+        crop_x = scaled_w - out_w if face_cx < src_w / 2 else 0
+    return {"scaled_w": scaled_w, "scaled_h": scaled_h, "crop_w": out_w,
+            "crop_h": crop_h, "crop_x": int(crop_x),
+            "fill_fraction": round(crop_h / zone_h, 3)}
 
 
 # --- 9. SEO (reference pattern) --------------------------------------------
