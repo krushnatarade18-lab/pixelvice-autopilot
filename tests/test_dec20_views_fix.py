@@ -57,8 +57,8 @@ class FramingGateTests(unittest.TestCase):
     def test_strip_fails_full_passes(self):
         strip = [0.5] * 68 + [8.0] * 32
         full = [0.5] * 30 + [8.0] * 70
-        self.assertLess(sharp_band_fraction(strip), 0.42)
-        self.assertGreaterEqual(sharp_band_fraction(full), 0.42)
+        self.assertLess(sharp_band_fraction(strip), 0.45)
+        self.assertGreaterEqual(sharp_band_fraction(full), 0.45)
         self.assertEqual(sharp_band_fraction([]), 0.0)
 
 

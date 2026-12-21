@@ -1039,6 +1039,61 @@ def emphasis_words(word_timings, title="", transcript_text=""):
     return picked
 
 
+HOOK_MAX_FIRST_EMPHASIS_S = 5.0
+HOOK_RECUT_LEAD_S = 2.0
+
+
+def hook_recut(word_timings, title, duration, min_remaining=15.0):
+    """Pre-render hook fix (21 Dec 2026 run #97).
+
+    Three of four finalists rendered fully, then died on "hook too
+    late" (first emphasis word at 14.2s / 6.3s / 8.1s, gate max 5s) --
+    the word timings were known BEFORE the render, so the expensive
+    render was wasted and the pool emptied. Decide here instead:
+
+    - first emphasis within 5s: (0.0, word_timings, "") -- render as-is;
+    - emphasis late but a continuous cut starting ~2s before it still
+      leaves >= ``min_remaining`` seconds and >= 8 caption words:
+      (offset, shifted_word_timings, "") -- start the cut at the peak,
+      payoff to the end unchanged, captions shifted with the cut;
+    - otherwise: (None, None, reason) -- reject BEFORE rendering so
+      the next tournament candidate gets the slot attempt.
+
+    The 5s hook standard itself is unchanged; empty still beats weak.
+    """
+    words = list(word_timings or [])
+    emphasis = emphasis_words(
+        words, title, " ".join(str(w.get("word", "")) for w in words))
+    if not emphasis:
+        return 0.0, words, ""
+    first = float(emphasis[0]["start"])
+    if first <= HOOK_MAX_FIRST_EMPHASIS_S:
+        return 0.0, words, ""
+    offset = round(first - HOOK_RECUT_LEAD_S, 3)
+    remaining = float(duration or 0) - offset
+    if remaining < float(min_remaining):
+        return None, None, (
+            f"hook too late — first emphasis word at {first:.1f}s "
+            f"(strict gate max {HOOK_MAX_FIRST_EMPHASIS_S:.0f}s) and a "
+            f"re-cut would leave only {remaining:.1f}s "
+            f"(< {float(min_remaining):.0f}s); rejected before render")
+    shifted = []
+    for word in words:
+        start = float(word.get("start", 0) or 0)
+        end = float(word.get("end", 0) or 0)
+        if end <= offset:
+            continue
+        shifted.append({**word,
+                        "start": round(max(0.0, start - offset), 3),
+                        "end": round(end - offset, 3)})
+    if len(shifted) < 8:
+        return None, None, (
+            f"hook too late — first emphasis word at {first:.1f}s and a "
+            f"re-cut leaves only {len(shifted)} caption words; "
+            f"rejected before render")
+    return offset, shifted, ""
+
+
 _HOOK_WORDS = ("gta", "impossible", "insane", "crazy", "screamed", "broke",
                "never", "first", "worst", "best", "fastest", "secret",
                "gone", "over", "died", "killed", "ran", "caught", "lost",

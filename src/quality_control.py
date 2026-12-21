@@ -411,16 +411,28 @@ def check_brightness(path, minimum=50.0):
 # much of the frame height is SHARP content (row detail) vs blurred
 # fill (near-zero detail). Captions/face zone count as sharp, so the
 # bar is conservative: a real layout clears it easily, a strip fails.
-FRAMING_MIN_SHARP_FRACTION = 0.42
+FRAMING_MIN_SHARP_FRACTION = 0.45
 _FRAMING_ROW_DETAIL_MIN = 3.0
 
 
 def sharp_band_fraction(row_details, threshold=_FRAMING_ROW_DETAIL_MIN):
-    """Fraction of rows whose detail clears ``threshold`` (pure)."""
+    """Height fraction of the largest CONTIGUOUS sharp band (pure).
+
+    Scattered sharp rows must not count toward gameplay share:
+    captions, the subscribe CTA and the brand pill sit inside the
+    blurred bars and inflated the old any-sharp-row fraction to
+    ~0.44-0.50 on run #97's strip layout, above the old 0.42 bar,
+    even though the contiguous gameplay band was only ~0.41-0.45 of
+    frame height. The band height is what the viewer sees.
+    """
     rows = list(row_details or [])
     if not rows:
         return 0.0
-    return sum(1 for d in rows if d >= threshold) / len(rows)
+    best = current = 0
+    for detail in rows:
+        current = current + 1 if detail >= threshold else 0
+        best = max(best, current)
+    return best / len(rows)
 
 
 def _frame_row_details(path, when):

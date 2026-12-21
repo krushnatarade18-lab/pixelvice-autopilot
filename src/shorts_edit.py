@@ -816,87 +816,103 @@ def final_audio_mix_filters_narration_free(duration, loudnorm_measured=None):
     )
 
 
-def apply_loudness_target(path, target_i=-14.0, timeout=FFMPEG_MEASURE_TIMEOUT):
-    """Bring a finished MP4's integrated loudness to ~``target_i`` LUFS.
+def _loudness_gain_pass(path, gain, timeout, label):
+    """One measured-gain correction pass; True when the file was replaced.
 
-    The 11 Dec video measured -25.21 LUFS (way too quiet) even though
-    the voice chain had linear loudnorm — the mix of several inputs
-    drifts the final level. So the finished file is measured once and,
-    when it is more than 0.5 LUFS off target, a plain gain (+ limiter)
-    is applied and the audio re-encoded (video copied, bounded call).
-    Returns the final integrated LUFS, or None when it could not be
-    measured (with a warning — the QC loudness check then decides).
+    Limiter ceiling 0.84 (~-1.5 dB), the same ceiling the voice chain
+    uses. The old 0.60 ceiling (~-4.4 dB) ate the correction gain on
+    peaky audio and could leave the file QUIETER than before the pass
+    (21 Dec 2026 run #97: -14.69 LUFS, +0.69 dB applied, final
+    -15.04 LUFS, QC-rejected outside the -15..-12 gate).
     """
-    path = Path(path)
-    measured = measure_loudnorm(path, target_i=target_i)
-    if measured is None:
-        print("Final loudness could not be measured; leaving the mix as-is.", flush=True)
-        return None
-    try:
-        input_i = float(measured["input_i"])
-    except (TypeError, ValueError):
-        print("Final loudness unreadable; leaving the mix as-is.", flush=True)
-        return None
-    gain = float(target_i) - input_i
-    try:
-        input_tp = float(measured["input_tp"])
-    except (KeyError, TypeError, ValueError):
-        input_tp = None
-    # 15 Dec 2026 root cause: capping gain by true peak left peaky
-    # audio at -16 LUFS (fbMGQBV1CI4, 50% stayed vs 70% at -14.6).
-    # Peaks are tamed by compressor+limiter in the correction chain
-    # below, so the full loudness gain is applied.
-    if abs(gain) < 0.4 and (input_tp is None or input_tp <= -1.0):
-        return round(input_i, 2)
-    gain = max(-12.0, min(12.0, gain))
-    print(f"Final loudness {input_i:.2f} LUFS; applying {gain:+.2f} dB to reach "
-          f"{target_i:.1f} LUFS.", flush=True)
     tmp = path.with_suffix(".loud.mp4")
     try:
         _run(["ffmpeg", "-y", "-i", str(path),
               "-map", "0:v", "-map", "0:a",
-              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.60:level=false",
+              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:level=false",
               "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
               "-ar", "48000", "-ac", "2", str(tmp)],
-             timeout=timeout, label="loudness target")
+             timeout=timeout, label=label)
     except (RuntimeError, subprocess.CalledProcessError) as exc:
-        print(f"Loudness correction failed ({exc}); leaving the mix as-is.", flush=True)
-        return round(input_i, 2)
+        print(f"Loudness correction failed ({exc}); leaving the mix as-is.",
+              flush=True)
+        return False
     tmp.replace(path)
-    # Verify: limiter/compressor eat some gain; one bounded second
-    # correction when still >0.7 LUFS off target.
-    again = measure_loudnorm(path, target_i=target_i)
-    if again is not None:
+    return True
+
+
+def apply_loudness_target(path, target_i=-14.0, timeout=FFMPEG_MEASURE_TIMEOUT,
+                          max_passes=4):
+    """Bring a finished MP4's integrated loudness to ~``target_i`` LUFS.
+
+    Measure -> gain -> re-measure, looping (bounded) until the file is
+    within 0.4 LUFS of target with true peak <= -1 dBTP. A single pass
+    is not enough: the limiter eats part of the gain on peaky audio,
+    so the old two-pass version could stop at -15.04 LUFS (run #97)
+    and lose a good candidate to the QC loudness gate. The gate itself
+    is unchanged; the audio is corrected to meet it.
+    Returns the final measured integrated LUFS, or None when it could
+    not be measured (the QC loudness check then decides).
+    """
+    path = Path(path)
+    last_i = None
+    for pass_no in range(1, max_passes + 1):
+        measured = measure_loudnorm(path, target_i=target_i)
+        if measured is None:
+            if last_i is None:
+                print("Final loudness could not be measured; leaving the "
+                      "mix as-is.", flush=True)
+            return last_i
         try:
-            now_i = float(again["input_i"])
+            input_i = float(measured["input_i"])
         except (TypeError, ValueError):
-            now_i = None
-        if now_i is not None and abs(float(target_i) - now_i) > 0.7:
-            return apply_loudness_target_once(path, target_i, now_i, timeout)
-        if now_i is not None:
-            return round(now_i, 2)
-    return round(input_i + gain, 2)
+            print("Final loudness unreadable; leaving the mix as-is.",
+                  flush=True)
+            return last_i
+        last_i = round(input_i, 2)
+        try:
+            input_tp = float(measured["input_tp"])
+        except (KeyError, TypeError, ValueError):
+            input_tp = None
+        gain = float(target_i) - input_i
+        tp_ok = input_tp is None or input_tp <= -1.0
+        if abs(gain) < 0.4 and tp_ok:
+            return last_i
+        if not tp_ok:
+            # Bring true peak to about -1.5 dBTP even when integrated
+            # loudness is already on target; the limiter ceiling in
+            # the pass enforces the same bound.
+            gain = min(gain, -1.5 - input_tp)
+        gain = max(-12.0, min(12.0, gain))
+        print(f"Final loudness {input_i:.2f} LUFS; applying {gain:+.2f} dB "
+              f"to reach {target_i:.1f} LUFS (pass {pass_no}).", flush=True)
+        if not _loudness_gain_pass(path, gain, timeout,
+                                   f"loudness target pass {pass_no}"):
+            return last_i
+    # Final verify after the last pass so the reported number is the
+    # file's real loudness, never an assumed input+gain.
+    measured = measure_loudnorm(path, target_i=target_i)
+    if measured is not None:
+        try:
+            return round(float(measured["input_i"]), 2)
+        except (TypeError, ValueError):
+            pass
+    return last_i
 
 
 def apply_loudness_target_once(path, target_i, input_i, timeout):
-    gain = max(-6.0, min(6.0, float(target_i) - input_i))
-    tmp = path.with_suffix(".loud2.mp4")
-    try:
-        _run(["ffmpeg", "-y", "-i", str(path), "-map", "0:v", "-map", "0:a",
-              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.60:level=false",
-              "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-              "-ar", "48000", "-ac", "2", str(tmp)],
-             timeout=timeout, label="loudness target pass 2")
-    except (RuntimeError, subprocess.CalledProcessError):
-        return round(input_i, 2)
-    tmp.replace(path)
+    """Back-compat single correction pass (see apply_loudness_target)."""
+    path = Path(path)
+    gain = max(-6.0, min(6.0, float(target_i) - float(input_i)))
+    if not _loudness_gain_pass(path, gain, timeout, "loudness target pass 2"):
+        return round(float(input_i), 2)
     again = measure_loudnorm(path, target_i=target_i)
     if again is not None:
         try:
             return round(float(again["input_i"]), 2)
         except (TypeError, ValueError):
             pass
-    return round(input_i + gain, 2)
+    return round(float(input_i) + gain, 2)
 
 
 def _layout_for(duration, distinct_window, footage_beats, beat_count=BEAT_COUNT):

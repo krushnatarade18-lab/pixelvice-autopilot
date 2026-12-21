@@ -872,6 +872,36 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
         raise RuntimeError("Preflight failed: no word timings for the kinetic captions.")
     if len(word_timings) < 8:
         raise RuntimeError("Preflight failed: too few word timings for the kinetic captions.")
+    # Hook timing BEFORE the expensive render (21 Dec 2026 run #97:
+    # 3 of 4 finalists rendered fully, then died on hook-too-late).
+    # Re-cut to ~2s before the first strong word when the continuous
+    # payoff cut still fits, else reject now and let the next
+    # tournament candidate try. Creator-clip path only; the legacy
+    # narration path keeps the post-render check below.
+    if narration_path is None and len(gameplay_clips or []) == 1:
+        try:
+            from .refcopy import hook_recut as _hook_recut
+        except ImportError:
+            from refcopy import hook_recut as _hook_recut
+        _clip_seconds = sum(
+            float(c["end_seconds"]) - float(c["start_seconds"])
+            for c in gameplay_clips)
+        _offset, _shifted, _reason = _hook_recut(
+            word_timings, topic.get("title", ""), _clip_seconds)
+        if _offset is None:
+            raise RuntimeError(f"Preflight failed: {_reason}.")
+        if _offset > 0:
+            print(f"Hook re-cut: first emphasis was late; starting the "
+                  f"cut {_offset:.1f}s in (about 2s before the first "
+                  f"strong word), {_clip_seconds - _offset:.1f}s remains.",
+                  flush=True)
+            gameplay_clips = [
+                {**c, "start_seconds": float(c["start_seconds"]) + _offset}
+                if i == 0 else dict(c)
+                for i, c in enumerate(gameplay_clips)]
+            word_timings = _shifted
+            if target_duration_seconds is not None:
+                target_duration_seconds = float(target_duration_seconds) - _offset
     with tempfile.TemporaryDirectory() as td:
         duration = render_heavy_short(
             topic=topic,
@@ -955,6 +985,16 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
         expected_resolution=target_resolution)
     if not quality_control["passed"]:
         raise RuntimeError("Preflight failed: quality control: " + "; ".join(quality_control["reasons"]))
+    # Framing gate (20 Dec 2026): narrow gameplay strip between
+    # blurred bars passed every numeric gate and viewers swiped.
+    try:
+        from .quality_control import check_framing as _cf
+    except ImportError:
+        from quality_control import check_framing as _cf
+    frame_ok, _band, frame_reason = _cf(OUT / "pixelvice_short.mp4")
+    print(f"Framing gate: {frame_reason}", flush=True)
+    if not frame_ok:
+        raise RuntimeError(f"Preflight failed: {frame_reason}.")
     # Loudness + voice-clarity gates (11 Dec): the video must be ~-14
     # LUFS (run #44 was -25 LUFS) and the creator's voice must sit above
     # the game rumble (presence band vs low band).
@@ -983,16 +1023,6 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
         print(f"Brightness gate after brighten: {bright_reason}", flush=True)
     if not bright_ok:
         raise RuntimeError(f"Preflight failed: {bright_reason}.")
-    # Framing gate (20 Dec 2026): narrow gameplay strip between
-    # blurred bars passed every numeric gate and viewers swiped.
-    try:
-        from .quality_control import check_framing as _cf
-    except ImportError:
-        from quality_control import check_framing as _cf
-    frame_ok, _band, frame_reason = _cf(OUT / "pixelvice_short.mp4")
-    print(f"Framing gate: {frame_reason}", flush=True)
-    if not frame_ok:
-        raise RuntimeError(f"Preflight failed: {frame_reason}.")
     # Swipe gate (19 Dec 2026): first 2s motion+voice must hold viewers.
     try:
         from .retention_engine import check_swipe_gate
