@@ -683,8 +683,13 @@ def _grab_frame(video_path, when):
 
 
 def facecam_zone_height(output_h):
-    """Facecam strip height in the vertical Short (top third)."""
-    return max(2, (int(output_h) // 3) // 2 * 2)
+    """Facecam strip height in the vertical Short (Layout B: top 25%).
+
+    Krishna approved Layout B on 24 Dec 2026 after the measured layout
+    test: face ~25% of frame height on top, gameplay ~50.6% below,
+    side edges/HUD cropped, whole character visible.
+    """
+    return max(2, (int(output_h) // 4) // 2 * 2)
 
 
 def gameplay_crop_for_facecam(src_w, src_h, zone_w, zone_h, facecam_rect):
@@ -724,12 +729,13 @@ def gameplay_framing_plan(src_w, src_h, out_w, zone_h, facecam_rect=None):
     The old fit-width layout put a 16:9 source into a 9:16 Short at
     only ~32% of the frame height -- a narrow strip between huge
     blurred bars, facecam tiny inside it (20 Dec evening video).
-    Viewers swipe past a strip. This plan zooms the gameplay up to
-    1.45x the output width (side crop at most ~31%, centre character
-    stays visible; never the old middle-slice centre crop) so the
-    sharp gameplay fills at least ~45% of a full frame or ~66% of
-    the two-part game zone. When a facecam was detected, the crop
-    dodges its side so the face never appears twice.
+    Viewers swipe past a strip. Layout B (Krishna, 24 Dec 2026) zooms
+    the gameplay up to 1.60x the output width (side edges/HUD crop,
+    centre character stays visible) so sharp gameplay fills ~50.6% of
+    the full frame: 67.5% of the two-part game zone under the 25%
+    facecam strip, or 50.6% of a full frame with no facecam. When a
+    facecam was detected, the crop dodges its side so the face never
+    appears twice.
     Returns dict(scaled_w, scaled_h, crop_w, crop_h, crop_x,
     fill_fraction). Portrait/square sources fill the width as before.
     """
@@ -739,8 +745,8 @@ def gameplay_framing_plan(src_w, src_h, out_w, zone_h, facecam_rect=None):
                 "crop_h": zone_h, "crop_x": 0, "fill_fraction": 1.0}
     fit_scale = out_w / src_w
     if src_w > src_h:  # landscape: zoom past fit-width, capped
-        want_h = zone_h * 0.68
-        zoom_scale = min(1.45 * fit_scale, want_h / src_h)
+        want_h = zone_h * (0.675 if facecam_rect else 0.506)
+        zoom_scale = min(1.60 * fit_scale, want_h / src_h)
         scale = max(fit_scale, zoom_scale)
     else:
         scale = fit_scale

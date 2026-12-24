@@ -22,7 +22,10 @@ from src.shorts_edit import _make_original_audio_bed
 
 def make_clip(path, seconds=10):
     subprocess.run([
-        "ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+        # 720p fixture: Layout B zooms gameplay to ~50.6% of frame
+        # height; a 360p testsrc2 stretches into flat colour bands
+        # that break the contiguous sharp-band framing measurement.
+        "ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25",
         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
         "-t", str(seconds), "-map", "0:v", "-map", "1:a",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)

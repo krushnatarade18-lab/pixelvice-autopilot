@@ -348,8 +348,10 @@ class FacecamTests(unittest.TestCase):
         self.assertGreaterEqual(scaled_w, 1404)
         self.assertGreaterEqual(scaled_h, 1664)
 
-    def test_facecam_zone_is_top_third(self):
-        self.assertEqual(facecam_zone_height(1920), 640)
+    def test_facecam_zone_is_layout_b_top_quarter(self):
+        # Layout B approved 24 Dec 2026: face ~25% of frame height.
+        self.assertEqual(facecam_zone_height(1920), 480)
+        self.assertEqual(facecam_zone_height(1280), 320)
 
 
 class CaptionLayerTests(unittest.TestCase):

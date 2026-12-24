@@ -1302,10 +1302,10 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                                       width, game_zone_h, facecam_box)
                 fx, fy = int(facecam_box["x"]), int(facecam_box["y"])
                 fw, fh = int(facecam_box["w"]), int(facecam_box["h"])
-                # Full framing (Krishna 15 Dec 22:23): whole character
-                # and whole gameplay visible — fit inside the zone,
-                # never centre-crop the middle only. Blurred fill
-                # behind the gameplay instead of cropping sides off.
+                # Layout B (Krishna, 24 Dec 2026): face ~25% on top,
+                # gameplay ~50.6% of frame height below; side edges/HUD
+                # crop, whole character stays visible. Blurred fill
+                # behind the gameplay band.
                 video_filter = (
                     f"[0:v]split=3[facesrc][gamesrc][gamebg];"
                     f"[facesrc]crop={fw}:{fh}:{fx}:{fy},scale={width}:{facecam_zone_h}:force_original_aspect_ratio=decrease:flags=lanczos,pad={width}:{facecam_zone_h}:(ow-iw)/2:(oh-ih)/2:black,"f"{premium_grade_filters(face=True)},setsar=1,format=rgba[face_scaled];"
@@ -1320,9 +1320,9 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                     "[stacked][ui]overlay=x='if(lt(t,0.18),-100+555.56*t,0)':y=0:shortest=1,format=yuv420p[v];"
                 )
             else:
-                # Framing (20 Dec fix): landscape gameplay zoomed to
-                # fill ~45%+ of frame height, not a 32% fit-width
-                # strip between blurred bars. Side crop capped.
+                # Layout B framing (24 Dec 2026): landscape gameplay
+                # zoomed to ~50.6% of frame height, not a 32% fit-width
+                # strip between blurred bars. Side edges crop.
                 try:
                     from .refcopy import gameplay_framing_plan as _framing_plan
                 except ImportError:

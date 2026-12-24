@@ -14,15 +14,18 @@ from src.refcopy import gameplay_framing_plan
 class FramingPlanTests(unittest.TestCase):
     def test_landscape_full_frame_not_strip(self):
         plan = gameplay_framing_plan(1920, 1080, 720, 1280)
-        # Old fit-width strip was 405/1280 = 32% of frame height.
-        self.assertGreaterEqual(plan["fill_fraction"], 0.44)
-        self.assertLessEqual(plan["scaled_w"], int(720 * 1.45) + 2)
+        # Layout B (24 Dec 2026): gameplay ~50.6% of frame height.
+        self.assertGreaterEqual(plan["fill_fraction"], 0.50)
+        self.assertLessEqual(plan["scaled_w"], int(720 * 1.60) + 2)
         self.assertEqual(plan["crop_w"], 720)
 
     def test_two_part_game_zone_fills(self):
-        plan = gameplay_framing_plan(1920, 1080, 720, 854,
+        # 720x1280 Layout B: face 320 (25%), game zone 960,
+        # gameplay band 648 = 50.6% of the full frame height.
+        plan = gameplay_framing_plan(1920, 1080, 720, 960,
                                      {"x": 0, "y": 300, "w": 480, "h": 270})
-        self.assertGreaterEqual(plan["fill_fraction"], 0.60)
+        self.assertGreaterEqual(plan["fill_fraction"], 0.67)
+        self.assertEqual(plan["crop_h"], 648)
         # Facecam on left -> gameplay crop taken from the right.
         self.assertEqual(plan["crop_x"], plan["scaled_w"] - 720)
 
