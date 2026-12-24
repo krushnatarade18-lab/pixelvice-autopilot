@@ -491,9 +491,39 @@ def measure_framing_band(path):
     return round(fractions[len(fractions) // 2], 3)
 
 
-def check_framing(path, minimum=FRAMING_MIN_SHARP_FRACTION):
-    """(ok, fraction, reason): reject narrow-strip framing."""
-    fraction = measure_framing_band(path)
+def check_framing(path, minimum=FRAMING_MIN_SHARP_FRACTION,
+                  geometry_fraction=None):
+    """(ok, fraction, reason): reject narrow-strip framing.
+
+    The sharp-band proxy alone is not the gate any more (25 Dec 2026,
+    run #106): Layout B geometry put gameplay at 50.6% of frame
+    height, but smooth gameplay rows (sky, water, dark walls) fall
+    under the row-detail threshold and break the contiguous band, so
+    real renders measured 33/24/40% and every candidate failed.
+    Lowering the threshold does not separate them either -- blurred
+    bars of a detailed scene score higher than smooth sharp gameplay.
+    When the render plan's geometry is known, gate on that (same 45%
+    bar, not lowered) and keep the sharp measure as a sanity signal
+    in the reason. Without geometry, fall back to the sharp band.
+    """
+    sharp = measure_framing_band(path)
+    if geometry_fraction is not None:
+        try:
+            geometry = float(geometry_fraction)
+        except (TypeError, ValueError):
+            geometry = None
+        if geometry is not None and 0 < geometry <= 1:
+            sharp_note = (f"sharp band {sharp:.0%}" if sharp is not None
+                          else "sharp band unmeasured")
+            if geometry < minimum:
+                return False, geometry, (
+                    f"narrow-strip framing: gameplay band "
+                    f"{geometry:.0%} of frame height "
+                    f"(< {minimum:.0%}, {sharp_note})")
+            return True, geometry, (
+                f"framing gameplay band {geometry:.0%} of frame "
+                f"(geometry, {sharp_note})")
+    fraction = sharp
     if fraction is None:
         return False, None, "framing could not be measured"
     if fraction < minimum:

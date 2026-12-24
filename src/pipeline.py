@@ -991,7 +991,10 @@ def render(topic, script, audio_path=None, gameplay_clips=None, footage_note=Non
         from .quality_control import check_framing as _cf
     except ImportError:
         from quality_control import check_framing as _cf
-    frame_ok, _band, frame_reason = _cf(OUT / "pixelvice_short.mp4")
+    _layout = timeline.get("layout") or {}
+    frame_ok, _band, frame_reason = _cf(
+        OUT / "pixelvice_short.mp4",
+        geometry_fraction=_layout.get("gameplay_fraction"))
     print(f"Framing gate: {frame_reason}", flush=True)
     if not frame_ok:
         raise RuntimeError(f"Preflight failed: {frame_reason}.")

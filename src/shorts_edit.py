@@ -1220,6 +1220,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
     segment_paths = []
     headline_paths = []
     timeline = []
+    layout_info = None
 
     for index, (headline, caption) in enumerate(beats, 1):
         use_footage = _is_footage(index)
@@ -1300,6 +1301,12 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                     from refcopy import gameplay_framing_plan as _framing_plan
                 _plan = _framing_plan(source_dims[0], source_dims[1],
                                       width, game_zone_h, facecam_box)
+                layout_info = {
+                    "two_part": True, "face_zone_h": facecam_zone_h,
+                    "gameplay_band_h": _plan["crop_h"],
+                    "output_h": height,
+                    "gameplay_fraction": round(_plan["crop_h"] / height, 3),
+                }
                 fx, fy = int(facecam_box["x"]), int(facecam_box["y"])
                 fw, fh = int(facecam_box["w"]), int(facecam_box["h"])
                 # Layout B (Krishna, 24 Dec 2026): face ~25% on top,
@@ -1329,6 +1336,12 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
                     from refcopy import gameplay_framing_plan as _framing_plan
                 _plan = _framing_plan(source_dims[0], source_dims[1],
                                       width, height)
+                layout_info = {
+                    "two_part": False, "face_zone_h": 0,
+                    "gameplay_band_h": _plan["crop_h"],
+                    "output_h": height,
+                    "gameplay_fraction": round(_plan["crop_h"] / height, 3),
+                }
                 video_filter = (
                     f"[0:v]split=2[bgsrc][fgsrc];"
                     f"[bgsrc]scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},gblur=sigma=40,eq=brightness=-0.10[bbg];"
@@ -1415,6 +1428,7 @@ def render_heavy_short(topic, audio_path=None, gameplay_clips=None, output_path=
         "scene_change_interval_seconds": round(scene_duration - transition, 3),
         "transition_seconds": round(transition, 3),
         "gameplay_scene_count": sum(1 for row in timeline if row["source_file"]),
+        "layout": layout_info,
         "scenes": timeline,
     }, indent=2, ensure_ascii=False), encoding="utf-8")
 
